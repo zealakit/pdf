@@ -8,6 +8,7 @@ import {
   inspectPdf,
   mergePdfs,
   openPdf,
+  optimizePdf,
   searchText,
   splitPdf,
 } from "../api.js";
@@ -567,6 +568,67 @@ export function createPdfToolExecutor(
               outputRef,
               pageCount: insp.pageCount,
               byteLength: outBytes.byteLength,
+            },
+          };
+        }
+        case "pdf_diff": {
+          const baseRef = String(args["baseFileRef"] ?? "");
+          const revRef = String(args["revisedFileRef"] ?? "");
+          const [baseBytes, revBytes] = await Promise.all([
+            host.getBytes(baseRef),
+            host.getBytes(revRef),
+          ]);
+          const { diffPdfs } = await import("../diff/index.js");
+          const diff = await diffPdfs(baseBytes, revBytes, {
+            alignPages:
+              typeof args["alignPages"] === "boolean"
+                ? args["alignPages"]
+                : undefined,
+            detectNumericChanges:
+              typeof args["detectNumericChanges"] === "boolean"
+                ? args["detectNumericChanges"]
+                : undefined,
+            maxChanges:
+              typeof args["maxChanges"] === "number"
+                ? args["maxChanges"]
+                : undefined,
+            limits,
+          });
+          return { ok: true, data: diff };
+        }
+        case "pdf_optimize": {
+          const fileRef = String(args["fileRef"] ?? "");
+          const bytes = await host.getBytes(fileRef);
+          const res = await optimizePdf(bytes, {
+            preset:
+              typeof args["preset"] === "string"
+                ? (args["preset"] as
+                    | "web"
+                    | "archive"
+                    | "min-size"
+                    | "lossless")
+                : undefined,
+            targetDpi:
+              typeof args["targetDpi"] === "number"
+                ? args["targetDpi"]
+                : undefined,
+            allowInvalidateSignatures:
+              typeof args["allowInvalidateSignatures"] === "boolean"
+                ? args["allowInvalidateSignatures"]
+                : undefined,
+            limits,
+          });
+          const outputRef = await host.putBytes(
+            res.pdfBytes,
+            "application/pdf",
+          );
+          return {
+            ok: true,
+            data: {
+              outputRef,
+              originalByteLength: res.originalByteLength,
+              optimizedByteLength: res.optimizedByteLength,
+              savingsRatio: res.savingsRatio,
             },
           };
         }

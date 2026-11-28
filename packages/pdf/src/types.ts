@@ -34,6 +34,10 @@ export type PdfErrorCode =
   | "PDF4006_INCREMENTAL_SAVE_UNSUPPORTED"
   | "PDF4007_DOM_UNAVAILABLE"
   | "PDF4008_ASSET_LOAD_FAILED"
+  | "PDF4009_SIGNATURE_SIZE_EXCEEDED"
+  | "PDF4010_SIGNATURE_INVALID"
+  | "PDF4011_OCR_ALIGNMENT_INVALID"
+  | "PDF4012_ARCHIVAL_VIOLATION"
   | "PDF5001_RENDER_FAILED"
   | "PDF5002_CANVAS_AREA_EXCEEDED"
   | "PDF5003_FONT_LOAD_FAILED"
@@ -635,6 +639,29 @@ export type ExportTableOptions = PdfCallOptions & {
   readonly fontLoader?: FontLoader | undefined;
 };
 
+export type OptimizePdfPreset = "web" | "archive" | "min-size" | "lossless";
+
+export type OptimizePdfOptions = PdfCallOptions & {
+  readonly preset?: OptimizePdfPreset | undefined;
+  readonly targetDpi?: number | undefined;
+  readonly jpegQuality?: number | undefined;
+  readonly deduplicateStreams?: boolean | undefined;
+  readonly pruneUnusedObjects?: boolean | undefined;
+  readonly useObjectStreams?: boolean | undefined;
+  readonly stripMetadata?: boolean | undefined;
+  readonly allowInvalidateSignatures?: boolean | undefined;
+};
+
+export type OptimizePdfResult = {
+  readonly pdfBytes: Uint8Array;
+  readonly originalByteLength: number;
+  readonly optimizedByteLength: number;
+  readonly savingsRatio: number;
+  readonly deduplicatedStreams: number;
+  readonly downsampledImages: number;
+  readonly prunedObjects: number;
+};
+
 export type PdfDocumentHandle = {
   readonly id: string;
   readonly pageCount: number;
@@ -656,6 +683,7 @@ export type PdfDocumentHandle = {
   ): Promise<readonly PdfPageImageInfo[]>;
   fillForm(options: FillFormOptions): Promise<Uint8Array>;
   applyEditsAndExport(options: ApplyEditsOptions): Promise<Uint8Array>;
+  optimizePdf(options?: OptimizePdfOptions): Promise<OptimizePdfResult>;
   dispose(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 };

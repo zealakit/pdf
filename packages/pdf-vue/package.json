@@ -37,6 +37,11 @@
       "import": "./dist/outline.js",
       "default": "./dist/outline.js"
     },
+    "./diff": {
+      "types": "./dist/diff.d.ts",
+      "import": "./dist/diff.js",
+      "default": "./dist/diff.js"
+    },
     "./package.json": "./package.json"
   },
   "dependencies": {},

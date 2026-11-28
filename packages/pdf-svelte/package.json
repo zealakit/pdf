@@ -33,6 +33,12 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./diff": {
+      "types": "./dist/diff.d.ts",
+      "svelte": "./dist/diff.js",
+      "import": "./dist/diff.js",
+      "default": "./dist/diff.js"
+    },
     "./package.json": "./package.json"
   },
   "dependencies": {},

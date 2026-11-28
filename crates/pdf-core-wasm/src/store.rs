@@ -46,6 +46,31 @@ pub fn with_handle<R>(
     })
 }
 
+pub fn with_two_handles<R>(
+    first_id: u32,
+    second_id: u32,
+    f: impl FnOnce(&PdfDocContext, &PdfDocContext) -> Result<R, PdfWasmError>,
+) -> Result<R, PdfWasmError> {
+    if first_id == 0 {
+        return Err(disposed_err(first_id));
+    }
+    if second_id == 0 {
+        return Err(disposed_err(second_id));
+    }
+    HANDLE_TABLE.with(|cell| {
+        let table = cell.borrow();
+        let a = table
+            .get((first_id - 1) as usize)
+            .and_then(|s| s.as_ref())
+            .ok_or_else(|| disposed_err(first_id))?;
+        let b = table
+            .get((second_id - 1) as usize)
+            .and_then(|s| s.as_ref())
+            .ok_or_else(|| disposed_err(second_id))?;
+        f(a, b)
+    })
+}
+
 pub fn remove_handle(handle_id: u32) -> Result<(), PdfWasmError> {
     if handle_id == 0 {
         return Err(disposed_err(handle_id));

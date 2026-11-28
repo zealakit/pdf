@@ -89,6 +89,17 @@ type WasmExports = {
   ) => number;
   readonly pdf_generate: (specPtr: number, specLen: number) => number;
   readonly pdf_convert_html: (specPtr: number, specLen: number) => number;
+  readonly pdf_diff_pdfs: (
+    baseHandleId: number,
+    revisedHandleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_optimize_pdf: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
 };
 
 let coreExports: WasmExports | null = null;
@@ -382,5 +393,39 @@ export async function callCoreConvertHtml(spec: unknown): Promise<{
     pdfBytes: res?.out ?? new Uint8Array(0),
     pageCount: meta.pageCount ?? 1,
     warnings: meta.warnings ?? [],
+  };
+}
+
+export async function callCoreTwoHandlesOptsJson<T>(
+  fnName: "pdf_diff_pdfs",
+  firstHandleId: number,
+  secondHandleId: number,
+  opts: unknown,
+): Promise<T> {
+  const exp = await ensureCoreWasm();
+  const optsBytes = textEncoder.encode(JSON.stringify(opts));
+  let metaText = "{}";
+  withAlloc(exp, optsBytes, (oPtr, oLen) => {
+    exp[fnName](firstHandleId, secondHandleId, oPtr, oLen);
+    metaText = readResult(exp).metaText;
+  });
+  return JSON.parse(metaText) as T;
+}
+
+export async function callCoreHandleOptsBytesAndMeta<T>(
+  fnName: "pdf_optimize_pdf",
+  handleId: number,
+  opts: unknown,
+): Promise<{ readonly bytes: Uint8Array; readonly meta: T }> {
+  const exp = await ensureCoreWasm();
+  const optsBytes = textEncoder.encode(JSON.stringify(opts));
+  let res: { readonly out: Uint8Array; readonly metaText: string } | undefined;
+  withAlloc(exp, optsBytes, (oPtr, oLen) => {
+    exp[fnName](handleId, oPtr, oLen);
+    res = readResult(exp);
+  });
+  return {
+    bytes: res?.out ?? new Uint8Array(0),
+    meta: JSON.parse(res?.metaText ?? "{}") as T,
   };
 }

@@ -188,6 +188,48 @@ impl PdfWasmError {
         )
     }
 
+    pub fn signature_size_exceeded(actual_bytes: usize, placeholder_bytes: usize) -> Self {
+        Self::new(
+            "PDF4009_SIGNATURE_SIZE_EXCEEDED",
+            PdfDomain::Manipulate,
+            true,
+            format!(
+                "CMS SignedData ({actual_bytes} bytes) exceeded reserved placeholder ({placeholder_bytes} bytes)."
+            ),
+            json!({ "actualBytes": actual_bytes, "placeholderBytes": placeholder_bytes }),
+        )
+    }
+
+    pub fn signature_invalid(field_name: &str, reason: &str) -> Self {
+        Self::new(
+            "PDF4010_SIGNATURE_INVALID",
+            PdfDomain::Manipulate,
+            true,
+            format!("Cryptographic signature \"{field_name}\" is invalid: {reason}"),
+            json!({ "fieldName": field_name, "reason": reason }),
+        )
+    }
+
+    pub fn ocr_alignment_invalid(page_index: usize, reason: &str) -> Self {
+        Self::new(
+            "PDF4011_OCR_ALIGNMENT_INVALID",
+            PdfDomain::Manipulate,
+            true,
+            format!("Invalid OCR box coordinates on page {page_index}: {reason}"),
+            json!({ "pageIndex": page_index, "reason": reason }),
+        )
+    }
+
+    pub fn archival_violation(code: &str, count: usize, first_message: &str) -> Self {
+        Self::new(
+            "PDF4012_ARCHIVAL_VIOLATION",
+            PdfDomain::Manipulate,
+            true,
+            format!("PDF/A-2b archival violation ({code}): {first_message}"),
+            json!({ "code": code, "count": count, "firstMessage": first_message }),
+        )
+    }
+
     pub fn render_failed(page_index: usize, detail: &str) -> Self {
         Self::new(
             "PDF5001_RENDER_FAILED",

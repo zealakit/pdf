@@ -272,4 +272,40 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
       },
     },
   },
+  {
+    name: "pdf_diff",
+    description:
+      "Compare two PDF revisions with shingle page-shift alignment, reading-order spans, numeric deltas, and form/metadata diffs.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["baseFileRef", "revisedFileRef"],
+      properties: {
+        baseFileRef: { type: "string", minLength: 1 },
+        revisedFileRef: { type: "string", minLength: 1 },
+        alignPages: { type: "boolean" },
+        detectNumericChanges: { type: "boolean" },
+        maxChanges: { type: "integer", minimum: 1, maximum: 500 },
+      },
+    },
+  },
+  {
+    name: "pdf_optimize",
+    description:
+      "Compact PDF size via CTM-aware DPI downsampling, SHA-256 stream deduplication, unused object pruning, and /ObjStm packing.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        preset: {
+          type: "string",
+          enum: ["web", "archive", "min-size", "lossless"],
+        },
+        targetDpi: { type: "number", minimum: 36, maximum: 600 },
+        allowInvalidateSignatures: { type: "boolean" },
+      },
+    },
+  },
 ];

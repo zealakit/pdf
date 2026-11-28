@@ -16,12 +16,12 @@ after(async () => {
 });
 
 describe("@zealakit/pdf /tools AI catalog & security", () => {
-  test("[PDF-TOOL-01] exposes all 13 tools across 4 adapter formats", () => {
-    assert.equal(PDF_TOOL_DEFINITIONS.length, 13);
-    assert.equal(toGeminiTools().length, 13);
-    assert.equal(toOpenAiTools().length, 13);
-    assert.equal(toAnthropicTools().length, 13);
-    assert.equal(toMcpTools().length, 13);
+  test("[PDF-TOOL-01] exposes all 15 tools across 4 adapter formats", () => {
+    assert.equal(PDF_TOOL_DEFINITIONS.length, 15);
+    assert.equal(toGeminiTools().length, 15);
+    assert.equal(toOpenAiTools().length, 15);
+    assert.equal(toAnthropicTools().length, 15);
+    assert.equal(toMcpTools().length, 15);
   });
 
   test("[PDF-TOOL-02] pdf_extract_text clamps page window and returns truncated + nextPageIndex", async () => {

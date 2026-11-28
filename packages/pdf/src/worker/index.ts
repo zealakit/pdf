@@ -5,9 +5,11 @@ import {
   callCoreGenerateBytes,
   callCoreHandleJson,
   callCoreHandleOptsBytes,
+  callCoreHandleOptsBytesAndMeta,
   callCoreHandleOptsJson,
   callCoreMergeBytes,
   callCoreOpen,
+  callCoreTwoHandlesOptsJson,
   setCoreWasmSource,
 } from "../wasm-bridge.js";
 
@@ -138,6 +140,19 @@ export async function dispatchWorkerOp(
       return callCoreGenerateBytes(p["spec"]);
     case "convertHtml":
       return callCoreConvertHtml(p["spec"]);
+    case "diffPdfs":
+      return callCoreTwoHandlesOptsJson(
+        "pdf_diff_pdfs",
+        p["baseHandleId"] as number,
+        p["revisedHandleId"] as number,
+        p["options"] ?? {},
+      );
+    case "optimizePdf":
+      return callCoreHandleOptsBytesAndMeta(
+        "pdf_optimize_pdf",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
     default:
       throw new PdfError(
         "PDF1006_INVALID_TOOL_ARGS",

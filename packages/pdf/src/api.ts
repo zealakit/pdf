@@ -9,6 +9,8 @@ import {
   type FontSource,
   type GeneratePdfSpec,
   type MergePdfOptions,
+  type OptimizePdfOptions,
+  type OptimizePdfResult,
   type PageRangeSpec,
   type PdfAnnotationRecord,
   type PdfCallOptions,
@@ -249,6 +251,39 @@ function createDocumentHandle(
           options.signal,
         ),
       );
+    },
+    async optimizePdf(
+      options?: OptimizePdfOptions,
+    ): Promise<OptimizePdfResult> {
+      ensureActive();
+      const res = await schedulePdfOp<{
+        readonly bytes: Uint8Array;
+        readonly meta: {
+          readonly originalByteLength: number;
+          readonly optimizedByteLength: number;
+          readonly savingsRatio: number;
+          readonly deduplicatedStreams: number;
+          readonly downsampledImages: number;
+          readonly prunedObjects: number;
+        };
+      }>(
+        "optimizePdf",
+        {
+          handleId,
+          options: options ?? {},
+        },
+        2,
+        options?.signal,
+      );
+      return {
+        pdfBytes: res.bytes,
+        originalByteLength: res.meta.originalByteLength,
+        optimizedByteLength: res.meta.optimizedByteLength,
+        savingsRatio: res.meta.savingsRatio,
+        deduplicatedStreams: res.meta.deduplicatedStreams,
+        downsampledImages: res.meta.downsampledImages,
+        prunedObjects: res.meta.prunedObjects,
+      };
     },
     async applyEditsAndExport(options: ApplyEditsOptions): Promise<Uint8Array> {
       ensureActive();
@@ -542,6 +577,13 @@ export async function fillForm(
   options: PdfOpenOptions & FillFormOptions,
 ): Promise<Uint8Array> {
   return withTempDoc(input, options, (doc) => doc.fillForm(options));
+}
+
+export async function optimizePdf(
+  input: PdfInput,
+  options?: PdfOpenOptions & OptimizePdfOptions,
+): Promise<OptimizePdfResult> {
+  return withTempDoc(input, options, (doc) => doc.optimizePdf(options));
 }
 
 export async function generatePdf(

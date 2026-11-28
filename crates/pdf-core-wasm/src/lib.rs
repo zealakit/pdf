@@ -1,6 +1,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
 pub mod decrypt;
+pub mod diff;
 pub mod edits;
 pub mod fonts;
 pub mod forms;
@@ -9,6 +10,7 @@ pub mod html;
 pub mod incremental;
 pub mod inspect;
 pub mod manipulate;
+pub mod optimize;
 pub mod pagination;
 pub mod parser;
 pub mod redact;
@@ -393,6 +395,37 @@ pub extern "C" fn pdf_convert_html(spec_ptr: u32, spec_len: u32) -> u32 {
         Err(e) => return write_err(&e),
     };
     match html::convert_html_to_pdf(&spec) {
+        Ok((bytes, meta)) => write_ok(bytes, serde_json::to_vec(&meta).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_diff_pdfs(
+    base_handle_id: u32,
+    revised_handle_id: u32,
+    opts_ptr: u32,
+    opts_len: u32,
+) -> u32 {
+    let opts = match parse_opts_json::<diff::DiffPdfOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_two_handles(base_handle_id, revised_handle_id, |base, rev| {
+        diff::diff_pdfs(base, rev, &opts)
+    }) {
+        Ok(res) => write_ok(Vec::new(), serde_json::to_vec(&res).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_optimize_pdf(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<optimize::OptimizePdfOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| optimize::optimize_pdf(ctx, &opts)) {
         Ok((bytes, meta)) => write_ok(bytes, serde_json::to_vec(&meta).unwrap_or_default()),
         Err(e) => write_err(&e),
     }

@@ -2,8 +2,11 @@
 
 pub mod decrypt;
 pub mod inspect;
+pub mod manipulate;
 pub mod parser;
 pub mod store;
+pub mod tables;
+pub mod text;
 
 use pdf_common::error::{PdfDomain, PdfWasmError};
 use pdf_common::limits::{
@@ -11,6 +14,7 @@ use pdf_common::limits::{
     DEFAULT_MAX_STREAM_BYTES, DEFAULT_MAX_TOTAL_DECOMPRESSED_BYTES,
 };
 use pdf_common::wasm_abi::{with_input_bytes, write_err, write_ok};
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -90,29 +94,47 @@ pub fn open_document(bytes: &[u8], opts: &OpenOptions) -> Result<u32, PdfWasmErr
     Ok(store::insert_handle(ctx))
 }
 
-#[no_mangle]
-pub extern "C" fn pdf_open(ptr: u32, len: u32, opts_ptr: u32, opts_len: u32) -> u32 {
-    let opts_res: Result<OpenOptions, PdfWasmError> = with_input_bytes(opts_ptr, opts_len, |raw| {
+fn parse_opts_json<T: DeserializeOwned + Default>(
+    opts_ptr: u32,
+    opts_len: u32,
+) -> Result<T, PdfWasmError> {
+    with_input_bytes(opts_ptr, opts_len, |raw| {
         if raw.is_empty() {
-            Ok(OpenOptions::default())
+            Ok(T::default())
         } else {
             serde_json::from_slice(raw).map_err(|e| {
                 PdfWasmError::new(
                     "PDF1006_INVALID_TOOL_ARGS",
                     PdfDomain::Runtime,
                     true,
-                    format!("Invalid open options JSON: {e}"),
+                    format!("Invalid options JSON: {e}"),
                     json!({}),
                 )
             })
         }
-    });
+    })
+}
 
-    let opts = match opts_res {
+fn parse_opts_required<T: DeserializeOwned>(opts_ptr: u32, opts_len: u32) -> Result<T, PdfWasmError> {
+    with_input_bytes(opts_ptr, opts_len, |raw| {
+        serde_json::from_slice(raw).map_err(|e| {
+            PdfWasmError::new(
+                "PDF1006_INVALID_TOOL_ARGS",
+                PdfDomain::Runtime,
+                true,
+                format!("Invalid options JSON: {e}"),
+                json!({}),
+            )
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_open(ptr: u32, len: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<OpenOptions>(opts_ptr, opts_len) {
         Ok(o) => o,
         Err(e) => return write_err(&e),
     };
-
     with_input_bytes(ptr, len, |bytes| match open_document(bytes, &opts) {
         Ok(handle_id) => {
             let page_count = store::with_handle(handle_id, |ctx| Ok(ctx.document.pages.len()))
@@ -138,24 +160,152 @@ pub extern "C" fn pdf_close(handle_id: u32) -> u32 {
 
 #[no_mangle]
 pub extern "C" fn pdf_inspect(handle_id: u32) -> u32 {
-    let res = store::with_handle(handle_id, inspect::inspect_document);
-    match res {
-        Ok(inspection) => {
-            let meta = serde_json::to_vec(&inspection).unwrap_or_default();
-            write_ok(Vec::new(), meta)
-        }
+    match store::with_handle(handle_id, inspect::inspect_document) {
+        Ok(v) => write_ok(Vec::new(), serde_json::to_vec(&v).unwrap_or_default()),
         Err(e) => write_err(&e),
     }
 }
 
 #[no_mangle]
 pub extern "C" fn pdf_extract_outline(handle_id: u32) -> u32 {
-    let res = store::with_handle(handle_id, inspect::extract_outline);
-    match res {
-        Ok(nodes) => {
-            let meta = serde_json::to_vec(&nodes).unwrap_or_default();
-            write_ok(Vec::new(), meta)
+    match store::with_handle(handle_id, inspect::extract_outline) {
+        Ok(v) => write_ok(Vec::new(), serde_json::to_vec(&v).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_extract_text(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<text::ExtractTextOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| text::extract_text(ctx, &opts)) {
+        Ok(v) => write_ok(Vec::new(), serde_json::to_vec(&v).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_search(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_required::<text::SearchTextOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| text::search_text(ctx, &opts)) {
+        Ok(v) => write_ok(Vec::new(), serde_json::to_vec(&v).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_extract_tables(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<tables::ExtractTablesOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| tables::extract_tables(ctx, &opts)) {
+        Ok(v) => write_ok(Vec::new(), serde_json::to_vec(&v).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_split(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_required::<manipulate::SplitOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| manipulate::split_pdf(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_merge(
+    handles_ptr: u32,
+    handles_len: u32,
+    opts_ptr: u32,
+    opts_len: u32,
+) -> u32 {
+    let handle_ids: Vec<u32> = match parse_opts_required(handles_ptr, handles_len) {
+        Ok(h) => h,
+        Err(e) => return write_err(&e),
+    };
+    let opts: manipulate::MergeOpts = match parse_opts_json(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    let mut contexts_res = Vec::with_capacity(handle_ids.len());
+    // Collect merged bytes inside nested handle access
+    fn run_merge(
+        ids: &[u32],
+        acc: &mut Vec<*const store::PdfDocContext>,
+        opts: &manipulate::MergeOpts,
+    ) -> Result<Vec<u8>, PdfWasmError> {
+        if let Some((&first, rest)) = ids.split_first() {
+            store::with_handle(first, |ctx| {
+                acc.push(ctx as *const store::PdfDocContext);
+                run_merge(rest, acc, opts)
+            })
+        } else {
+            // SAFETY: Each `PdfDocContext` pointer is borrowed for the duration of its enclosing `with_handle` RefCell borrow on this single thread.
+            let refs: Vec<&store::PdfDocContext> =
+                acc.iter().map(|&p| unsafe { &*p }).collect();
+            manipulate::merge_pdfs(&refs, opts)
         }
+    }
+    match run_merge(&handle_ids, &mut contexts_res, &opts) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_reorder(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_required::<manipulate::ReorderOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| manipulate::reorder_pages(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_rotate(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_required::<manipulate::RotateOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| manipulate::rotate_pages(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_insert_blank(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_required::<manipulate::InsertBlankOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| manipulate::insert_blank_pages(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_delete_pages(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_required::<manipulate::DeletePagesOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| manipulate::delete_pages(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
         Err(e) => write_err(&e),
     }
 }

@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 80,
+  "useTabs": false,
+  "tabWidth": 2,
+  "endOfLine": "lf",
+  "semi": true,
+  "singleQuote": false,
+  "jsxSingleQuote": false,
+  "trailingComma": "all",
+  "arrowParens": "always",
+  "sortImports": false,
+  "sortPackageJson": false,
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/target/**",
+    "**/.svelte-kit/**",
+    "**/.next/**",
+    "**/*.tsbuildinfo",
+    "**/*.md",
+    "**/*.yaml",
+    "**/*.yml",
+    "**/*.html",
+    "**/*.svelte",
+    "**/*.vue",
+    "**/coverage/**",
+    "artifacts/**",
+    "monitor/reports/**"
+  ]
+}

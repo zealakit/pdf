@@ -1,0 +1,8 @@
+---
+description: "@zealakit/pdf Cursor rules"
+alwaysApply: true
+---
+
+# `@zealakit/pdf` Rules
+
+Follow `.agents/AGENTS.md` and `.agents/rules/lower-model-guardrails.md` as the single source of truth (`AGENTS.md`, `CLAUDE.md`, and `.cursor` are symlinks to `.agents/`).

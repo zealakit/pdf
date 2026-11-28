@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0-beta.1",
+  "ceilingsGzBytes": {
+    "packages/pdf/dist/index.js": 22528,
+    "packages/pdf/wasm/pdf_core_wasm.wasm": 460800,
+    "packages/pdf/wasm/pdf_render_wasm.wasm": 1887436,
+    "packages/pdf-vanilla/dist/view/index.js": 25600,
+    "packages/pdf-react/dist/view/index.js": 25600,
+    "packages/pdf-vue/dist/view/index.js": 25600,
+    "packages/pdf-svelte/dist/view/index.js": 25600
+  },
+  "optionalSubpathMaxGzBytes": 12288
+}

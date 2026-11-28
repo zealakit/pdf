@@ -1,0 +1,62 @@
+{
+  "name": "@zealakit/pdf-monorepo",
+  "version": "1.0.0-beta.1",
+  "private": true,
+  "description": "High-performance Rust/Wasm PDF core engine, rasterizer, and modular headless UI adapters.",
+  "author": "nqhed - Huy Ed. Nguyen",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zealakit/pdf.git"
+  },
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "build:ts": "pnpm -r --filter './packages/*' run build",
+    "vendor:core": "node scripts/vendor-core.mjs",
+    "build": "pnpm build:wasm && pnpm build:ts && pnpm vendor:core",
+    "typecheck": "pnpm -r --filter './packages/*' run typecheck",
+    "test": "pnpm -r --filter './packages/*' run test",
+    "test:step-1b": "node --test tests/step-1b/*.test.ts",
+    "test:scripts": "node --test scripts/tests/*.test.mjs",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "check:deps": "node scripts/check-deps.mjs",
+    "check:domains": "node scripts/check-domains.mjs",
+    "check:vendored-core": "node scripts/check-vendored-core.mjs",
+    "check:engine-usage": "node scripts/check-engine-usage.mjs",
+    "check:dom-private": "node scripts/check-dom-private.mjs",
+    "check:html-sinks": "node scripts/check-html-sinks.mjs",
+    "check:internal-leak": "node scripts/check-internal-leak.mjs",
+    "check:file-names": "node scripts/check-file-names.mjs",
+    "check:isolation": "node scripts/check-isolation.mjs",
+    "check:spec": "node scripts/check-spec.mjs",
+    "check:size-regression": "node scripts/check-size-regression.mjs",
+    "size:baseline": "node scripts/check-size-regression.mjs --write",
+    "check:local-engine": "node scripts/check-local-engine.mjs",
+    "validate:tree-shaking": "node scripts/validate-tree-shaking.mjs",
+    "check": "pnpm build && pnpm typecheck && pnpm test && pnpm test:step-1b && pnpm lint && pnpm format:check && pnpm check:deps && pnpm check:domains && pnpm check:vendored-core && pnpm check:engine-usage && pnpm check:dom-private && pnpm check:html-sinks && pnpm check:internal-leak && pnpm check:file-names && pnpm check:isolation && pnpm check:spec && pnpm check:size-regression && pnpm validate:tree-shaking && pnpm test:scripts",
+    "clean": "pnpm -r exec rm -rf dist .next && rm -rf artifacts",
+    "pack:packages": "node scripts/pack-packages.mjs",
+    "readme:check": "node scripts/check-readmes.mjs",
+    "release:check": "pnpm check:local-engine && pnpm check && pnpm pack:packages",
+    "bench": "node scripts/bench.mjs",
+    "monitor": "node --strip-types monitor/server.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.0",
+    "@zealakit/ui-engine": "link:../../../starup-projects/ui-engine",
+    "esbuild": "^0.25.0",
+    "happy-dom": "^21.0.4",
+    "oxfmt": "0.79.0",
+    "oxlint": "1.94.0",
+    "playwright": "^1.50.0",
+    "typescript": "^6.0.3"
+  }
+}

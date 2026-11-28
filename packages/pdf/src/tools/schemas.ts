@@ -113,6 +113,8 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
         maxDimension: { type: "integer", minimum: 256, maximum: 2048 },
         format: { type: "string", enum: ["webp", "jpeg", "png"] },
         includeBase64: { type: "boolean" },
+        hiddenLayerIds: { type: "array", items: { type: "string" } },
+        visibleLayerIds: { type: "array", items: { type: "string" } },
         password: { type: "string" },
       },
     },

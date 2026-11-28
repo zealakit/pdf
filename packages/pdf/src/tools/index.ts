@@ -346,6 +346,13 @@ export function createPdfToolExecutor(
               : 1024;
           const includeBase64 = args["includeBase64"] === true;
 
+          const hiddenLayerIds = Array.isArray(args["hiddenLayerIds"])
+            ? (args["hiddenLayerIds"] as readonly string[])
+            : undefined;
+          const visibleLayerIds = Array.isArray(args["visibleLayerIds"])
+            ? (args["visibleLayerIds"] as readonly string[])
+            : undefined;
+
           const { renderPage } = await import("../render/index.js");
           const rendered: unknown[] = [];
           for (const pageIndex of pages) {
@@ -354,6 +361,8 @@ export function createPdfToolExecutor(
               limits,
               format,
               maxDimension,
+              hiddenLayerIds,
+              visibleLayerIds,
             });
             if (res.format === "raw-rgba") {
               continue;
@@ -368,6 +377,7 @@ export function createPdfToolExecutor(
               mimeType: res.mimeType,
               byteLength: res.data.byteLength,
               outputRef,
+              imageRef: outputRef,
               ...(includeInline ? { base64: toBase64(res.data) } : {}),
             });
           }

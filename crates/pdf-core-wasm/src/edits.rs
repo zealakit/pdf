@@ -7,9 +7,11 @@ use crate::decrypt::require_permission;
 use crate::fonts::{
     check_glyph_coverage_and_subset, encode_text_as_hex_gids, resolve_font_bytes,
 };
-use crate::inspect::PdfRectPt;
+use crate::incremental::write_incremental_update;
+use crate::inspect::{inspect_document, PdfRectPt};
 use crate::manipulate::{serialize_pdf, strip_dangerous_actions};
-use crate::parser::{PdfObjId, PdfObject};
+use crate::parser::{PdfObjId, PdfObject, XrefFormat};
+use crate::redact::{apply_redactions, RedactionInput};
 use crate::store::PdfDocContext;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -144,6 +146,26 @@ pub enum PdfAnnotationInput {
 }
 
 impl PdfAnnotationInput {
+    fn id(&self) -> &str {
+        match self {
+            Self::Highlight { id, .. }
+            | Self::Underline { id, .. }
+            | Self::Strikeout { id, .. }
+            | Self::Note { id, .. }
+            | Self::FreeText { id, .. }
+            | Self::Ink { id, .. }
+            | Self::Rect { id, .. }
+            | Self::Ellipse { id, .. }
+            | Self::Arrow { id, .. }
+            | Self::Line { id, .. }
+            | Self::Stamp { id, .. }
+            | Self::Image { id, .. }
+            | Self::Signature { id, .. }
+            | Self::MeasureDistance { id, .. }
+            | Self::MeasureArea { id, .. } => id,
+        }
+    }
+
     fn page_index(&self) -> usize {
         match self {
             Self::Highlight { page_index, .. }
@@ -199,12 +221,59 @@ impl PdfAnnotationInput {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SaveModeInput {
+    #[default]
+    Auto,
+    Rewrite,
+    Incremental,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageReplacementInput {
+    pub page_index: usize,
+    pub target_image_id: Option<String>,
+    pub rect_pt: Option<PdfRectPt>,
+    pub image_bytes: Vec<u8>,
+    pub mime_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MetadataPatchInput {
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub subject: Option<String>,
+    pub keywords: Option<String>,
+    pub creator: Option<String>,
+    pub producer: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentPatchInput {
+    pub page_index: usize,
+    pub rect_pt: PdfRectPt,
+    pub background_color: Option<String>,
+    pub replacement_text: Option<String>,
+    pub font_size_pt: Option<f64>,
+    pub color: Option<String>,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplyEditsOpts {
     pub page_order: Option<Vec<usize>>,
     pub page_rotations: Option<BTreeMap<usize, i32>>,
     pub annotations: Option<Vec<PdfAnnotationInput>>,
+    pub delete_annotation_ids: Option<Vec<String>>,
+    pub image_replacements: Option<Vec<ImageReplacementInput>>,
+    pub metadata: Option<MetadataPatchInput>,
+    pub redactions: Option<Vec<RedactionInput>>,
+    pub content_patches: Option<Vec<ContentPatchInput>>,
+    pub save_mode: Option<SaveModeInput>,
     pub flatten: Option<bool>,
     pub fonts: Option<BTreeMap<String, Vec<u8>>>,
     pub strip_dangerous_actions: Option<bool>,
@@ -222,6 +291,75 @@ fn parse_hex_rgb(hex: &str) -> (f64, f64, f64) {
     }
 }
 
+fn build_image_xobject(bytes: &[u8]) -> Result<(PdfObject, usize, usize), PdfWasmError> {
+    if bytes.starts_with(&[0xFF, 0xD8]) {
+        // JPEG SOF0/SOF2 dimension scan
+        let mut i = 2usize;
+        let mut w = 100usize;
+        let mut h = 100usize;
+        while i + 9 < bytes.len() {
+            if bytes[i] != 0xFF {
+                i += 1;
+                continue;
+            }
+            let marker = bytes[i + 1];
+            if marker == 0xC0 || marker == 0xC2 {
+                h = usize::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+                w = usize::from(u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]));
+                break;
+            }
+            if marker == 0xD8 || marker == 0xD9 || marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+                i += 2;
+            } else if i + 3 < bytes.len() {
+                let seg_len = usize::from(u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]));
+                i += 2 + seg_len.max(2);
+            } else {
+                break;
+            }
+        }
+        let mut d = BTreeMap::new();
+        d.insert("Type".to_string(), PdfObject::Name("XObject".to_string()));
+        d.insert("Subtype".to_string(), PdfObject::Name("Image".to_string()));
+        d.insert("Width".to_string(), PdfObject::Int(w as i64));
+        d.insert("Height".to_string(), PdfObject::Int(h as i64));
+        d.insert("ColorSpace".to_string(), PdfObject::Name("DeviceRGB".to_string()));
+        d.insert("BitsPerComponent".to_string(), PdfObject::Int(8));
+        d.insert("Filter".to_string(), PdfObject::Name("DCTDecode".to_string()));
+        return Ok((PdfObject::Stream { dict: d, data: bytes.to_vec() }, w, h));
+    }
+
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() >= 33 {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize;
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]) as usize;
+        let mut idat = Vec::new();
+        let mut pos = 8usize;
+        while pos + 12 <= bytes.len() {
+            let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+            let ctype = &bytes[pos + 4..pos + 8];
+            let data_start = pos + 8;
+            let data_end = data_start.saturating_add(len).min(bytes.len());
+            if ctype == b"IDAT" {
+                idat.extend_from_slice(&bytes[data_start..data_end]);
+            }
+            pos = data_end + 4;
+            if ctype == b"IEND" {
+                break;
+            }
+        }
+        let mut d = BTreeMap::new();
+        d.insert("Type".to_string(), PdfObject::Name("XObject".to_string()));
+        d.insert("Subtype".to_string(), PdfObject::Name("Image".to_string()));
+        d.insert("Width".to_string(), PdfObject::Int(w.max(1) as i64));
+        d.insert("Height".to_string(), PdfObject::Int(h.max(1) as i64));
+        d.insert("ColorSpace".to_string(), PdfObject::Name("DeviceRGB".to_string()));
+        d.insert("BitsPerComponent".to_string(), PdfObject::Int(8));
+        d.insert("Filter".to_string(), PdfObject::Name("FlateDecode".to_string()));
+        return Ok((PdfObject::Stream { dict: d, data: idat }, w.max(1), h.max(1)));
+    }
+
+    Err(PdfWasmError::generate_spec_invalid("imageBytes"))
+}
+
 pub fn apply_edits_and_export(
     ctx: &PdfDocContext,
     opts: &ApplyEditsOpts,
@@ -229,6 +367,67 @@ pub fn apply_edits_and_export(
     require_permission(&ctx.security, |p| p.can_annotate, "applyEditsAndExport")?;
     let model = &ctx.document;
     let page_count = model.pages.len();
+
+    let redactions = opts.redactions.as_deref().unwrap_or(&[]);
+    let content_patches = opts.content_patches.as_deref().unwrap_or(&[]);
+    let image_replacements = opts.image_replacements.as_deref().unwrap_or(&[]);
+    let delete_ids: BTreeSet<&str> = opts
+        .delete_annotation_ids
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let flatten = opts.flatten.unwrap_or(false);
+    let save_mode = opts.save_mode.unwrap_or_default();
+
+    if !redactions.is_empty() && save_mode == SaveModeInput::Incremental {
+        return Err(PdfWasmError::incremental_redaction_unsupported(redactions.len()));
+    }
+
+    let structural_reason: Option<&'static str> = if opts.page_order.is_some() {
+        Some("pageOrder")
+    } else if opts.page_rotations.is_some() {
+        Some("pageRotations")
+    } else if !content_patches.is_empty() {
+        Some("contentPatches")
+    } else if !image_replacements.is_empty() {
+        Some("imageReplacements")
+    } else if flatten {
+        Some("flatten")
+    } else {
+        None
+    };
+
+    let has_valid_baseline_xref =
+        !model.repaired && model.startxref_offset.is_some() && model.xref_format != XrefFormat::None;
+
+    if save_mode == SaveModeInput::Incremental {
+        if let Some(field) = structural_reason {
+            return Err(PdfWasmError::incremental_save_unsupported(
+                "structural_or_stream_mutation",
+                Some(field),
+            ));
+        }
+        if !has_valid_baseline_xref {
+            return Err(PdfWasmError::incremental_save_unsupported(
+                "repaired_xref_no_baseline",
+                None,
+            ));
+        }
+    }
+
+    let has_digital_signatures = inspect_document(ctx)?.has_digital_signatures;
+    let effective_incremental = match save_mode {
+        SaveModeInput::Incremental => true,
+        SaveModeInput::Rewrite => false,
+        SaveModeInput::Auto => {
+            has_digital_signatures
+                && redactions.is_empty()
+                && structural_reason.is_none()
+                && has_valid_baseline_xref
+        }
+    };
 
     let annotations = opts.annotations.as_deref().unwrap_or(&[]);
     let mut needed_chars = BTreeSet::new();
@@ -240,14 +439,37 @@ pub fn apply_edits_and_export(
         }
         ann.collect_chars(&mut needed_chars);
     }
+    for patch in content_patches {
+        if patch.page_index >= page_count {
+            return Err(PdfWasmError::page_out_of_range(patch.page_index, page_count));
+        }
+        if let Some(ref txt) = patch.replacement_text {
+            for ch in txt.chars() {
+                needed_chars.insert(ch);
+            }
+        }
+    }
+    for red in redactions {
+        if red.page_index >= page_count {
+            return Err(PdfWasmError::page_out_of_range(red.page_index, page_count));
+        }
+        if let Some(ref txt) = red.overlay_text {
+            for ch in txt.chars() {
+                needed_chars.insert(ch);
+            }
+        }
+    }
 
     let mut objects = model.objects.clone();
-    let trailer = model.trailer.clone();
-    let mut next_id = objects.keys().map(|(o, _)| *o).max().unwrap_or(1) + 1;
+    let mut trailer = model.trailer.clone();
+    let max_existing_id = objects.keys().map(|(o, _)| *o).max().unwrap_or(1);
+    let mut next_id = max_existing_id + 1;
+    let mut modified_ids: BTreeSet<PdfObjId> = BTreeSet::new();
 
     let empty_fonts = BTreeMap::new();
     let custom_fonts = opts.fonts.as_ref().unwrap_or(&empty_fonts);
     let font_bytes = resolve_font_bytes(custom_fonts, "default");
+    let needs_font_obj = flatten || !content_patches.is_empty() || !redactions.is_empty();
     let subset_font = check_glyph_coverage_and_subset(
         font_bytes,
         "default",
@@ -255,6 +477,77 @@ pub fn apply_edits_and_export(
         &mut objects,
         &mut next_id,
     )?;
+    if !needs_font_obj {
+        // Avoid emitting unused subset font objects in incremental updates
+        objects.remove(&subset_font.font_obj_id);
+    }
+
+    // Metadata updates (/Info dict)
+    if let Some(ref meta) = opts.metadata {
+        let info_id = match trailer.get("Info").and_then(PdfObject::as_ref) {
+            Some(id) => id,
+            None => {
+                let id = (next_id, 0);
+                next_id += 1;
+                objects.insert(id, PdfObject::Dict(BTreeMap::new()));
+                trailer.insert("Info".to_string(), PdfObject::Ref(id.0, id.1));
+                id
+            }
+        };
+        if let Some(PdfObject::Dict(ref mut idict)) = objects.get_mut(&info_id) {
+            let mut set_str = |k: &str, v: &Option<String>| {
+                if let Some(s) = v {
+                    idict.insert(k.to_string(), PdfObject::Str(s.as_bytes().to_vec()));
+                }
+            };
+            set_str("Title", &meta.title);
+            set_str("Author", &meta.author);
+            set_str("Subject", &meta.subject);
+            set_str("Keywords", &meta.keywords);
+            set_str("Creator", &meta.creator);
+            set_str("Producer", &meta.producer);
+            modified_ids.insert(info_id);
+        }
+    }
+
+    // Delete requested existing annotations
+    if !delete_ids.is_empty() {
+        for (pidx, page) in model.pages.iter().enumerate() {
+            let mut kept = Vec::new();
+            let mut changed = false;
+            if let Some(PdfObject::Dict(pd)) = objects.get(&page.obj_id) {
+                if let Some(PdfObject::Array(annots)) = pd.get("Annots") {
+                    for a in annots {
+                        let a_ref = a.as_ref();
+                        let nm = a_ref
+                            .and_then(|id| objects.get(&id))
+                            .and_then(PdfObject::as_dict)
+                            .and_then(|d| d.get("NM"))
+                            .and_then(PdfObject::as_bytes)
+                            .map(|b| String::from_utf8_lossy(b).to_string());
+                        let fallback_id = a_ref.map(|(o, g)| format!("existing_p{pidx}_{o}_{g}"));
+                        let matched = nm.as_deref().is_some_and(|s| delete_ids.contains(s))
+                            || fallback_id.as_deref().is_some_and(|s| delete_ids.contains(s));
+                        if matched {
+                            changed = true;
+                        } else {
+                            kept.push(a.clone());
+                        }
+                    }
+                }
+            }
+            if changed {
+                if let Some(PdfObject::Dict(ref mut pd)) = objects.get_mut(&page.obj_id) {
+                    if kept.is_empty() {
+                        pd.remove("Annots");
+                    } else {
+                        pd.insert("Annots".to_string(), PdfObject::Array(kept));
+                    }
+                    modified_ids.insert(page.obj_id);
+                }
+            }
+        }
+    }
 
     if let Some(ref rots) = opts.page_rotations {
         for (&pidx, &deg) in rots {
@@ -271,7 +564,6 @@ pub fn apply_edits_and_export(
         }
     }
 
-    let flatten = opts.flatten.unwrap_or(false);
     let mut by_page: BTreeMap<usize, Vec<&PdfAnnotationInput>> = BTreeMap::new();
     for ann in annotations {
         by_page.entry(ann.page_index()).or_default().push(ann);
@@ -324,23 +616,208 @@ pub fn apply_edits_and_export(
                 pd.insert("Resources".to_string(), PdfObject::Dict(res));
             }
         } else {
-            let mut annot_refs = Vec::new();
-            for ann in anns {
-                let aid = (next_id, 0);
-                next_id += 1;
-                let adict = build_annot_dict(ann, page.obj_id);
-                objects.insert(aid, PdfObject::Dict(adict));
-                annot_refs.push(PdfObject::Ref(aid.0, 0));
+            // Map existing annotation IDs -> PdfObjId on this page for in-place upsert
+            let mut existing_id_map: BTreeMap<String, PdfObjId> = BTreeMap::new();
+            if let Some(PdfObject::Dict(pd)) = objects.get(&page.obj_id) {
+                if let Some(PdfObject::Array(existing_arr)) = pd.get("Annots") {
+                    for a in existing_arr {
+                        if let Some((o, g)) = a.as_ref() {
+                            existing_id_map.insert(format!("existing_p{pidx}_{o}_{g}"), (o, g));
+                            if let Some(nm) = objects
+                                .get(&(o, g))
+                                .and_then(PdfObject::as_dict)
+                                .and_then(|d| d.get("NM"))
+                                .and_then(PdfObject::as_bytes)
+                            {
+                                existing_id_map.insert(
+                                    String::from_utf8_lossy(nm).to_string(),
+                                    (o, g),
+                                );
+                            }
+                        }
+                    }
+                }
             }
-            if let Some(PdfObject::Dict(ref mut pd)) = objects.get_mut(&page.obj_id) {
-                let mut existing = match pd.get("Annots").cloned() {
-                    Some(PdfObject::Array(a)) => a,
-                    _ => Vec::new(),
-                };
-                existing.extend(annot_refs);
-                pd.insert("Annots".to_string(), PdfObject::Array(existing));
+
+            let mut new_annot_refs = Vec::new();
+            for ann in anns {
+                let adict = build_annot_dict(ann, page.obj_id);
+                if let Some(&existing_obj_id) = existing_id_map.get(ann.id()) {
+                    objects.insert(existing_obj_id, PdfObject::Dict(adict));
+                    modified_ids.insert(existing_obj_id);
+                } else {
+                    let aid = (next_id, 0);
+                    next_id += 1;
+                    objects.insert(aid, PdfObject::Dict(adict));
+                    modified_ids.insert(aid);
+                    new_annot_refs.push(PdfObject::Ref(aid.0, 0));
+                }
+            }
+            if !new_annot_refs.is_empty() {
+                if let Some(PdfObject::Dict(ref mut pd)) = objects.get_mut(&page.obj_id) {
+                    let mut existing = match pd.get("Annots").cloned() {
+                        Some(PdfObject::Array(a)) => a,
+                        _ => Vec::new(),
+                    };
+                    existing.extend(new_annot_refs);
+                    pd.insert("Annots".to_string(), PdfObject::Array(existing));
+                    modified_ids.insert(page.obj_id);
+                }
             }
         }
+    }
+
+    // Image replacements / insertions
+    for rep in image_replacements {
+        if rep.page_index >= page_count {
+            return Err(PdfWasmError::page_out_of_range(rep.page_index, page_count));
+        }
+        let page = &model.pages[rep.page_index];
+        let (xobj, img_w, img_h) = build_image_xobject(&rep.image_bytes)?;
+        let prefix = format!("img_p{}_", rep.page_index);
+        let replaced_name = rep
+            .target_image_id
+            .as_deref()
+            .and_then(|id| id.strip_prefix(&prefix));
+
+        let xname = replaced_name
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("ImRep{next_id}"));
+        let img_id = (next_id, 0);
+        next_id += 1;
+        objects.insert(img_id, xobj);
+
+        if let Some(PdfObject::Dict(ref mut pd)) = objects.get_mut(&page.obj_id) {
+            let mut res = pd
+                .get("Resources")
+                .and_then(PdfObject::as_dict)
+                .cloned()
+                .unwrap_or_default();
+            let mut xobjs = res
+                .get("XObject")
+                .and_then(PdfObject::as_dict)
+                .cloned()
+                .unwrap_or_default();
+            xobjs.insert(xname.clone(), PdfObject::Ref(img_id.0, 0));
+            res.insert("XObject".to_string(), PdfObject::Dict(xobjs));
+            pd.insert("Resources".to_string(), PdfObject::Dict(res));
+        }
+
+        if let Some(ref rect) = rep.rect_pt {
+            let ops = format!(
+                "\nq {:.2} 0 0 {:.2} {:.2} {:.2} cm /{xname} Do Q\n",
+                if rect.width > 0.0 { rect.width } else { img_w as f64 },
+                if rect.height > 0.0 { rect.height } else { img_h as f64 },
+                rect.x,
+                rect.y
+            );
+            let sid = (next_id, 0);
+            next_id += 1;
+            objects.insert(
+                sid,
+                PdfObject::Stream {
+                    dict: BTreeMap::new(),
+                    data: ops.into_bytes(),
+                },
+            );
+            if let Some(PdfObject::Dict(ref mut pd)) = objects.get_mut(&page.obj_id) {
+                let mut existing = match pd.get("Contents").cloned() {
+                    Some(PdfObject::Array(a)) => a,
+                    Some(other) => vec![other],
+                    None => Vec::new(),
+                };
+                existing.push(PdfObject::Ref(sid.0, 0));
+                pd.insert("Contents".to_string(), PdfObject::Array(existing));
+            }
+        } else if replaced_name.is_none() {
+            let ops = format!("\nq {img_w} 0 0 {img_h} 48 48 cm /{xname} Do Q\n");
+            let sid = (next_id, 0);
+            next_id += 1;
+            objects.insert(
+                sid,
+                PdfObject::Stream {
+                    dict: BTreeMap::new(),
+                    data: ops.into_bytes(),
+                },
+            );
+            if let Some(PdfObject::Dict(ref mut pd)) = objects.get_mut(&page.obj_id) {
+                let mut existing = match pd.get("Contents").cloned() {
+                    Some(PdfObject::Array(a)) => a,
+                    Some(other) => vec![other],
+                    None => Vec::new(),
+                };
+                existing.push(PdfObject::Ref(sid.0, 0));
+                pd.insert("Contents".to_string(), PdfObject::Array(existing));
+            }
+        }
+    }
+
+    // Content patches
+    for patch in content_patches {
+        let page = &model.pages[patch.page_index];
+        let (br, bg, bb) = parse_hex_rgb(patch.background_color.as_deref().unwrap_or("#ffffff"));
+        let mut ops = format!(
+            "\nq {br:.3} {bg:.3} {bb:.3} rg {:.2} {:.2} {:.2} {:.2} re f\n",
+            patch.rect_pt.x, patch.rect_pt.y, patch.rect_pt.width, patch.rect_pt.height
+        );
+        if let Some(ref txt) = patch.replacement_text {
+            let (tr, tg, tb) = parse_hex_rgb(patch.color.as_deref().unwrap_or("#000000"));
+            let fs = patch.font_size_pt.unwrap_or(11.0);
+            ops.push_str(&format!(
+                "{tr:.3} {tg:.3} {tb:.3} rg BT /F1 {fs:.1} Tf {:.2} {:.2} Td {} Tj ET\n",
+                patch.rect_pt.x + 2.0,
+                patch.rect_pt.y + (patch.rect_pt.height * 0.25),
+                encode_text_as_hex_gids(txt, &subset_font.char_to_gid)
+            ));
+        }
+        ops.push_str("Q\n");
+        let sid = (next_id, 0);
+        next_id += 1;
+        objects.insert(
+            sid,
+            PdfObject::Stream {
+                dict: BTreeMap::new(),
+                data: ops.into_bytes(),
+            },
+        );
+        if let Some(PdfObject::Dict(ref mut pd)) = objects.get_mut(&page.obj_id) {
+            let mut existing = match pd.get("Contents").cloned() {
+                Some(PdfObject::Array(a)) => a,
+                Some(other) => vec![other],
+                None => Vec::new(),
+            };
+            existing.push(PdfObject::Ref(sid.0, 0));
+            pd.insert("Contents".to_string(), PdfObject::Array(existing));
+
+            let mut res = pd
+                .get("Resources")
+                .and_then(PdfObject::as_dict)
+                .cloned()
+                .unwrap_or_default();
+            let mut fonts = res
+                .get("Font")
+                .and_then(PdfObject::as_dict)
+                .cloned()
+                .unwrap_or_default();
+            fonts.insert(
+                "F1".to_string(),
+                PdfObject::Ref(subset_font.font_obj_id.0, subset_font.font_obj_id.1),
+            );
+            res.insert("Font".to_string(), PdfObject::Dict(fonts));
+            pd.insert("Resources".to_string(), PdfObject::Dict(res));
+        }
+    }
+
+    // True content-stream redactions
+    if !redactions.is_empty() {
+        apply_redactions(
+            ctx,
+            model,
+            &mut objects,
+            redactions,
+            &subset_font,
+            &mut next_id,
+        )?;
     }
 
     if let Some(ref order) = opts.page_order {
@@ -370,6 +847,23 @@ pub fn apply_edits_and_export(
         }
     }
 
+    if effective_incremental {
+        let mut modified_objects: BTreeMap<PdfObjId, PdfObject> = BTreeMap::new();
+        for id in modified_ids {
+            if let Some(obj) = objects.get(&id) {
+                modified_objects.insert(id, obj.clone());
+            }
+        }
+        return Ok(write_incremental_update(
+            &ctx.raw_bytes,
+            model.startxref_offset.unwrap_or(0),
+            model.xref_format,
+            &modified_objects,
+            &trailer,
+            next_id.saturating_sub(1),
+        ));
+    }
+
     if opts.strip_dangerous_actions.unwrap_or(true) {
         strip_dangerous_actions(&mut objects, &trailer);
     }
@@ -381,6 +875,7 @@ fn build_annot_dict(ann: &PdfAnnotationInput, page_id: PdfObjId) -> BTreeMap<Str
     let mut d = BTreeMap::new();
     d.insert("Type".to_string(), PdfObject::Name("Annot".to_string()));
     d.insert("P".to_string(), PdfObject::Ref(page_id.0, page_id.1));
+    d.insert("NM".to_string(), PdfObject::Str(ann.id().as_bytes().to_vec()));
     let rect_arr = |r: &PdfRectPt| {
         PdfObject::Array(vec![
             PdfObject::Real(r.x),

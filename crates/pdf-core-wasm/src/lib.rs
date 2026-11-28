@@ -5,9 +5,11 @@ pub mod edits;
 pub mod fonts;
 pub mod forms;
 pub mod generate;
+pub mod incremental;
 pub mod inspect;
 pub mod manipulate;
 pub mod parser;
+pub mod redact;
 pub mod store;
 pub mod tables;
 pub mod text;
@@ -318,6 +320,30 @@ pub extern "C" fn pdf_delete_pages(handle_id: u32, opts_ptr: u32, opts_len: u32)
 pub extern "C" fn pdf_get_fields(handle_id: u32) -> u32 {
     match store::with_handle(handle_id, forms::get_form_fields) {
         Ok(fields) => write_ok(Vec::new(), serde_json::to_vec(&fields).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_get_annotations(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<inspect::PageFilterOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| inspect::get_annotations(ctx, &opts)) {
+        Ok(anns) => write_ok(Vec::new(), serde_json::to_vec(&anns).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_get_page_images(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<inspect::PageFilterOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| inspect::get_page_images(ctx, &opts)) {
+        Ok(imgs) => write_ok(Vec::new(), serde_json::to_vec(&imgs).unwrap_or_default()),
         Err(e) => write_err(&e),
     }
 }

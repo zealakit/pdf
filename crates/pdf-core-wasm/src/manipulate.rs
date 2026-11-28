@@ -167,7 +167,7 @@ pub fn strip_dangerous_actions(objects: &mut BTreeMap<PdfObjId, PdfObject>, trai
     }
 }
 
-fn format_pdf_obj(obj: &PdfObject, out: &mut Vec<u8>) {
+pub fn format_pdf_obj(obj: &PdfObject, out: &mut Vec<u8>) {
     match obj {
         PdfObject::Null => out.extend_from_slice(b"null"),
         PdfObject::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),

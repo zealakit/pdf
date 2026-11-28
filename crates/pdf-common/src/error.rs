@@ -148,6 +148,46 @@ impl PdfWasmError {
         )
     }
 
+    pub fn incremental_redaction_unsupported(redaction_count: usize) -> Self {
+        Self::new(
+            "PDF4005_INCREMENTAL_REDACTION_UNSUPPORTED",
+            PdfDomain::Manipulate,
+            true,
+            "Redactions cannot be applied with saveMode \"incremental\"; use \"rewrite\" or \"auto\".",
+            json!({ "redactionCount": redaction_count }),
+        )
+    }
+
+    pub fn incremental_save_unsupported(reason: &str, field: Option<&str>) -> Self {
+        Self::new(
+            "PDF4006_INCREMENTAL_SAVE_UNSUPPORTED",
+            PdfDomain::Manipulate,
+            true,
+            format!("Incremental save is unsupported for this operation: {reason}"),
+            json!({ "reason": reason, "field": field }),
+        )
+    }
+
+    pub fn dom_unavailable(runtime: &str) -> Self {
+        Self::new(
+            "PDF4007_DOM_UNAVAILABLE",
+            PdfDomain::Manipulate,
+            true,
+            format!("DOM element input requires a browser DOM environment (unavailable in {runtime})."),
+            json!({ "runtime": runtime }),
+        )
+    }
+
+    pub fn asset_load_failed(url: &str, reason: &str) -> Self {
+        Self::new(
+            "PDF4008_ASSET_LOAD_FAILED",
+            PdfDomain::Manipulate,
+            true,
+            format!("Failed to load HTML asset \"{url}\": {reason}"),
+            json!({ "url": url, "reason": reason }),
+        )
+    }
+
     pub fn render_failed(page_index: usize, detail: &str) -> Self {
         Self::new(
             "PDF5001_RENDER_FAILED",

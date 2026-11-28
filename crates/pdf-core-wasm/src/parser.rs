@@ -116,12 +116,21 @@ pub struct ParsedPageRef {
     pub image_xobject_names: BTreeSet<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum XrefFormat {
+    Table,
+    Stream,
+    None,
+}
+
 #[derive(Debug, Clone)]
 pub struct PdfDocumentModel {
     pub version: String,
     pub objects: BTreeMap<PdfObjId, PdfObject>,
     pub trailer: PdfDict,
     pub repaired: bool,
+    pub startxref_offset: Option<usize>,
+    pub xref_format: XrefFormat,
     pub encrypt_obj_id: Option<PdfObjId>,
     pub pages: Vec<ParsedPageRef>,
     pub limits: ResolvedLimits,
@@ -775,7 +784,13 @@ fn parse_indirect_object_at(data: &[u8], offset: usize) -> Option<(PdfObjId, Pdf
     Some(((obj_num as u32, gen_num as u16), val))
 }
 
-type XrefParseOutput = (BTreeMap<PdfObjId, usize>, PdfDict, BTreeMap<PdfObjId, PdfObject>);
+type XrefParseOutput = (
+    BTreeMap<PdfObjId, usize>,
+    PdfDict,
+    BTreeMap<PdfObjId, PdfObject>,
+    usize,
+    XrefFormat,
+);
 
 fn parse_xref_and_trailer(
     bytes: &[u8],
@@ -790,6 +805,7 @@ fn parse_xref_and_trailer(
     let mut offsets: BTreeMap<PdfObjId, usize> = BTreeMap::new();
     let mut extra_objects: BTreeMap<PdfObjId, PdfObject> = BTreeMap::new();
     let mut root_trailer: Option<PdfDict> = None;
+    let mut root_format = XrefFormat::None;
     let mut visited_offsets = BTreeSet::new();
     let mut cur_offset = Some(xref_offset);
 
@@ -800,6 +816,9 @@ fn parse_xref_and_trailer(
         let mut l = Lexer::new(bytes, off);
         l.skip_ws_and_comments();
         if bytes[l.pos..].starts_with(b"xref") {
+            if root_format == XrefFormat::None {
+                root_format = XrefFormat::Table;
+            }
             l.pos += 4;
             loop {
                 l.skip_ws_and_comments();
@@ -833,6 +852,9 @@ fn parse_xref_and_trailer(
         {
             if dict.get("Type").and_then(PdfObject::as_name) != Some("XRef") {
                 return None;
+            }
+            if root_format == XrefFormat::None {
+                root_format = XrefFormat::Stream;
             }
             if root_trailer.is_none() {
                 root_trailer = Some(dict.clone());
@@ -897,7 +919,7 @@ fn parse_xref_and_trailer(
     }
 
     let trailer = root_trailer?;
-    Some((offsets, trailer, extra_objects))
+    Some((offsets, trailer, extra_objects, xref_offset, root_format))
 }
 
 fn read_be_uint(bytes: &[u8]) -> u64 {
@@ -1002,8 +1024,14 @@ pub fn parse_pdf_document(
 
     let mut total_decompressed = 0usize;
     let mut repaired = false;
+    let mut startxref_offset = None;
+    let mut xref_format = XrefFormat::None;
     let (mut objects, trailer) =
-        if let Some((offsets, trailer, mut extra)) = parse_xref_and_trailer(bytes, limits, &mut total_decompressed) {
+        if let Some((offsets, trailer, mut extra, sx_off, xf_fmt)) =
+            parse_xref_and_trailer(bytes, limits, &mut total_decompressed)
+        {
+            startxref_offset = Some(sx_off);
+            xref_format = xf_fmt;
             let mut objs = BTreeMap::new();
             for (id, off) in offsets {
                 if let Some((parsed_id, obj)) = parse_indirect_object_at(bytes, off) {
@@ -1101,6 +1129,8 @@ pub fn parse_pdf_document(
         objects,
         trailer,
         repaired,
+        startxref_offset,
+        xref_format,
         encrypt_obj_id,
         pages: Vec::new(),
         limits: *limits,

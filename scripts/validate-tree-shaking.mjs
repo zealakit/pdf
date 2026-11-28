@@ -29,10 +29,11 @@ const coreOut = await build({
 const coreCode = coreOut.outputFiles[0]?.text ?? "";
 if (
   coreCode.includes("pdf_render_wasm") ||
-  coreCode.includes("registerPdfRasterizerAdapter")
+  coreCode.includes("registerPdfRasterizerAdapter") ||
+  coreCode.includes("convertHtmlToPdf")
 ) {
   console.error(
-    "validate-tree-shaking: root @zealakit/pdf pulled ./render symbols!",
+    "validate-tree-shaking: root @zealakit/pdf pulled ./render or ./html symbols!",
   );
   process.exit(1);
 }

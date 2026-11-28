@@ -60,6 +60,7 @@ fn smart_pagination_keeps_heading_with_next_and_handles_oversized_box() {
 
     let (bytes, meta) = generate_pdf_report(&GeneratePdfInput {
         title: Some("Smart Pagination".to_string()),
+        metadata: None,
         page_size: None,
         orientation: None,
         margins_pt: None,
@@ -120,6 +121,7 @@ fn wide_table_split_columns_with_pinned_column_and_rich_runs() {
 
     let (bytes, meta) = generate_pdf_report(&GeneratePdfInput {
         title: None,
+        metadata: None,
         page_size: None,
         orientation: None,
         margins_pt: None,

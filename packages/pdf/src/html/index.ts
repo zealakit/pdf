@@ -123,15 +123,18 @@ export async function convertHtmlToPdfWithReport(
     readonly message: string;
     readonly target?: string | undefined;
   }[] = [];
+  let resolvedImages: Readonly<Record<string, number[]>> = {};
 
   if (typeof input === "string") {
     html = input;
-    assetWarnings = await checkHtmlStringAssets(input, {
+    const checked = await checkHtmlStringAssets(input, {
       baseUrl: options?.baseUrl,
       assetFetcher: options?.assetFetcher,
       onAssetError: options?.onAssetError,
       signal: options?.signal,
     });
+    assetWarnings = checked.warnings;
+    resolvedImages = checked.resolvedImages;
   } else if (isPdfElementLike(input)) {
     const captured = await captureElementSnapshot(input, {
       waitForFonts: options?.waitForFonts,
@@ -142,6 +145,7 @@ export async function convertHtmlToPdfWithReport(
     });
     snapshot = captured.snapshot.root;
     assetWarnings = captured.assetWarnings;
+    resolvedImages = captured.resolvedImages;
   } else if (
     typeof input === "object" &&
     input !== null &&
@@ -166,6 +170,7 @@ export async function convertHtmlToPdfWithReport(
           html,
           snapshot,
           title: options?.title ?? options?.metadata?.title ?? undefined,
+          metadata: options?.metadata,
           baseCss: options?.baseCss,
           headerText: options?.headerText,
           footerText: options?.footerText,
@@ -176,6 +181,7 @@ export async function convertHtmlToPdfWithReport(
           marginsPt: options?.marginsPt,
           pagination: options?.pagination,
           assetWarnings,
+          resolvedImages,
           fonts,
         },
       },

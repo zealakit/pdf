@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use pdf_common::error::PdfWasmError;
 use serde::Deserialize;
 
+use crate::edits::MetadataPatchInput;
 use crate::pagination::{
     generate_pdf_with_meta, GeneratePdfMeta, PdfListItemInput, PdfPaginationPolicyInput,
     PdfTableColumnInput, PdfTextRunInput,
@@ -111,6 +112,8 @@ pub enum PdfBlockInput {
     #[serde(rename_all = "camelCase")]
     Image {
         #[serde(default)]
+        bytes: Option<Vec<u8>>,
+        #[serde(default)]
         bytes_offset: usize,
         #[serde(default)]
         bytes_len: usize,
@@ -126,6 +129,7 @@ pub enum PdfBlockInput {
 #[serde(rename_all = "camelCase")]
 pub struct GeneratePdfInput {
     pub title: Option<String>,
+    pub metadata: Option<MetadataPatchInput>,
     pub page_size: Option<serde_json::Value>,
     pub orientation: Option<String>,
     pub margins_pt: Option<MarginsPt>,

@@ -40,6 +40,8 @@ fn converts_styled_html_with_vietnamese_tables_and_ignores_web_css() {
         fonts: None,
         asset_warnings: None,
         title: Some("Invoice".to_string()),
+        metadata: None,
+        resolved_images: None,
     })
     .expect("convert html");
 

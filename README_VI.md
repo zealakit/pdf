@@ -6,3 +6,9 @@ High-performance Rust/Wasm PDF core, pure-Rust rasterizer, AI /tools, and headle
 - Giấy phép: MIT (nqhed - Huy Ed. Nguyen)
 
 Đọc bằng [English](./README.md) | [中文](./README_CN.md).
+
+## Tính năng chính
+
+- **Chỉnh sửa khứ hồi & Lưu tăng dần:** Mở PDF hiện có bằng `openPdf`, đọc/cập nhật/xoá chú thích, thay thế hoặc chèn ảnh, sửa metadata, ẩn vùng nhạy cảm (`saveMode: "rewrite"`), hoặc lưu nối đuôi an toàn chữ ký số (`saveMode: "auto" | "incremental"`).
+- **Tạo PDF phân trang thông minh & HTML-to-PDF:** Tạo PDF vector bằng `generatePdf` hoặc chuyển đổi DOM/HTML+CSS qua `@zealakit/pdf/html` (`convertHtmlToPdf`, `convertHtmlToPdfWithReport`) với chống mồ côi tiêu đề, lặp `<thead>` và header/footer tự động.
+- **Adapter xuất dữ liệu:** Xuất tài liệu giàu định dạng (`exportDocumentToPdf`) và bảng lớn dạng stream (`exportTableToPdf`) không phụ thuộc runtime ngoài.

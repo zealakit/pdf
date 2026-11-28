@@ -93,6 +93,7 @@ fn build_signed_pdf_bytes() -> Vec<u8> {
 fn roundtrip_existing_annotations_upsert_and_delete() {
     let base_pdf = generate_pdf(&GeneratePdfInput {
         title: Some("Contract".to_string()),
+        metadata: None,
         page_size: None,
         orientation: None,
         margins_pt: None,
@@ -236,6 +237,7 @@ fn signed_pdf_incremental_save_and_strict_pdf4005_pdf4006() {
 fn redaction_rewrite_scrubs_text_and_get_page_images_empty() {
     let base_pdf = generate_pdf(&GeneratePdfInput {
         title: None,
+        metadata: None,
         page_size: None,
         orientation: None,
         margins_pt: None,
@@ -280,4 +282,100 @@ fn redaction_rewrite_scrubs_text_and_get_page_images_empty() {
     })
     .expect("redact");
     assert!(redacted.starts_with(b"%PDF-"));
+}
+
+#[test]
+fn ec_pdf_32_xref_stream_incremental_save_and_repaired_xref_guard() {
+    // 1. Construct a valid PDF 1.5+ document with a /Type /XRef stream
+    let obj1 = b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
+    let obj2 = b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
+    let obj3 = b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>\nendobj\n";
+    let mut xref_pdf = Vec::from(&b"%PDF-1.5\n"[..]);
+    let off1 = xref_pdf.len();
+    xref_pdf.extend_from_slice(obj1);
+    let off2 = xref_pdf.len();
+    xref_pdf.extend_from_slice(obj2);
+    let off3 = xref_pdf.len();
+    xref_pdf.extend_from_slice(obj3);
+    let xref_offset = xref_pdf.len();
+
+    // W = [1, 2, 1] -> 4 bytes per entry, objects 0..=4
+    let mut stream_data = Vec::new();
+    // obj 0: free
+    stream_data.extend_from_slice(&[0u8, 0, 0, 255]);
+    // obj 1..=3: type 1, 2-byte big-endian offset, gen 0
+    for off in [off1, off2, off3] {
+        stream_data.push(1);
+        stream_data.extend_from_slice(&(off as u16).to_be_bytes());
+        stream_data.push(0);
+    }
+    // obj 4: the XRef stream itself
+    stream_data.push(1);
+    stream_data.extend_from_slice(&(xref_offset as u16).to_be_bytes());
+    stream_data.push(0);
+
+    let xref_header = format!(
+        "4 0 obj\n<< /Type /XRef /Size 5 /W [1 2 1] /Root 1 0 R /Length {} >>\nstream\n",
+        stream_data.len()
+    );
+    xref_pdf.extend_from_slice(xref_header.as_bytes());
+    xref_pdf.extend_from_slice(&stream_data);
+    xref_pdf.extend_from_slice(b"\nendstream\nendobj\nstartxref\n");
+    xref_pdf.extend_from_slice(xref_offset.to_string().as_bytes());
+    xref_pdf.extend_from_slice(b"\n%%EOF\n");
+
+    let h = open_document(&xref_pdf, &OpenOptions::default()).expect("open xref stream pdf");
+    let inc = with_handle(h, |ctx| {
+        apply_edits_and_export(
+            ctx,
+            &ApplyEditsOpts {
+                save_mode: Some(SaveModeInput::Incremental),
+                annotations: Some(vec![PdfAnnotationInput::Note {
+                    id: "xref-note".to_string(),
+                    page_index: 0,
+                    point_pt: PdfPoint { x: 80.0, y: 700.0 },
+                    content: "XRef stream note".to_string(),
+                    author: None,
+                    color: "#3b82f6".to_string(),
+                }]),
+                ..Default::default()
+            },
+        )
+    })
+    .expect("incremental save on PDF 1.5+ /Type /XRef stream");
+    assert_eq!(&inc[..xref_pdf.len()], &xref_pdf[..]);
+    let trailer_str = String::from_utf8_lossy(&inc[xref_pdf.len()..]);
+    assert!(trailer_str.contains("/Type /XRef"));
+
+    // 2. Corrupted startxref (repaired xref) must reject explicit incremental with PDF4006
+    let mut repaired_pdf = xref_pdf.clone();
+    if let Some(pos) = repaired_pdf
+        .windows(9)
+        .rposition(|w| w == b"startxref")
+    {
+        // Replace the startxref offset with an invalid offset so the parser repairs xref
+        let prefix = repaired_pdf[..pos].to_vec();
+        repaired_pdf = prefix;
+        repaired_pdf.extend_from_slice(b"startxref\n999999\n%%EOF\n");
+    }
+    let h_rep = open_document(&repaired_pdf, &OpenOptions::default()).expect("open repaired pdf");
+    let err = with_handle(h_rep, |ctx| {
+        apply_edits_and_export(
+            ctx,
+            &ApplyEditsOpts {
+                save_mode: Some(SaveModeInput::Incremental),
+                annotations: Some(vec![PdfAnnotationInput::Note {
+                    id: "bad-note".to_string(),
+                    page_index: 0,
+                    point_pt: PdfPoint { x: 50.0, y: 50.0 },
+                    content: "Should fail".to_string(),
+                    author: None,
+                    color: "#ef4444".to_string(),
+                }]),
+                ..Default::default()
+            },
+        )
+    })
+    .expect_err("repaired xref must reject explicit incremental");
+    assert_eq!(err.code, "PDF4006_INCREMENTAL_SAVE_UNSUPPORTED");
 }

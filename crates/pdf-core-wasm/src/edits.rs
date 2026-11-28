@@ -7,6 +7,7 @@ use crate::decrypt::require_permission;
 use crate::fonts::{
     check_glyph_coverage_and_subset, encode_text_as_hex_gids, resolve_font_bytes,
 };
+use crate::forms::apply_form_values_into;
 use crate::incremental::write_incremental_update;
 use crate::inspect::{inspect_document, PdfRectPt};
 use crate::manipulate::{serialize_pdf, strip_dangerous_actions};
@@ -288,6 +289,7 @@ pub struct ApplyEditsOpts {
     pub metadata: Option<MetadataPatchInput>,
     pub redactions: Option<Vec<RedactionInput>>,
     pub content_patches: Option<Vec<ContentPatchInput>>,
+    pub form_values: Option<BTreeMap<String, serde_json::Value>>,
     pub save_mode: Option<SaveModeInput>,
     pub flatten: Option<bool>,
     pub fonts: Option<BTreeMap<String, Vec<u8>>>,
@@ -306,7 +308,7 @@ fn parse_hex_rgb(hex: &str) -> (f64, f64, f64) {
     }
 }
 
-fn build_image_xobject(bytes: &[u8]) -> Result<(PdfObject, usize, usize), PdfWasmError> {
+pub fn build_image_xobject(bytes: &[u8]) -> Result<(PdfObject, usize, usize), PdfWasmError> {
     if bytes.starts_with(&[0xFF, 0xD8]) {
         // JPEG SOF0/SOF2 dimension scan
         let mut i = 2usize;
@@ -346,6 +348,8 @@ fn build_image_xobject(bytes: &[u8]) -> Result<(PdfObject, usize, usize), PdfWas
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() >= 33 {
         let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize;
         let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]) as usize;
+        let bit_depth = bytes[24].max(1);
+        let color_type = bytes[25];
         let mut idat = Vec::new();
         let mut pos = 8usize;
         while pos + 12 <= bytes.len() {
@@ -361,14 +365,25 @@ fn build_image_xobject(bytes: &[u8]) -> Result<(PdfObject, usize, usize), PdfWas
                 break;
             }
         }
+        let (colors, cs_name) = match color_type {
+            0 | 4 => (1i64, "DeviceGray"),
+            _ => (3i64, "DeviceRGB"),
+        };
+        let mut decode_parms = BTreeMap::new();
+        decode_parms.insert("Predictor".to_string(), PdfObject::Int(15));
+        decode_parms.insert("Colors".to_string(), PdfObject::Int(colors));
+        decode_parms.insert("BitsPerComponent".to_string(), PdfObject::Int(i64::from(bit_depth)));
+        decode_parms.insert("Columns".to_string(), PdfObject::Int(w.max(1) as i64));
+
         let mut d = BTreeMap::new();
         d.insert("Type".to_string(), PdfObject::Name("XObject".to_string()));
         d.insert("Subtype".to_string(), PdfObject::Name("Image".to_string()));
         d.insert("Width".to_string(), PdfObject::Int(w.max(1) as i64));
         d.insert("Height".to_string(), PdfObject::Int(h.max(1) as i64));
-        d.insert("ColorSpace".to_string(), PdfObject::Name("DeviceRGB".to_string()));
-        d.insert("BitsPerComponent".to_string(), PdfObject::Int(8));
+        d.insert("ColorSpace".to_string(), PdfObject::Name(cs_name.to_string()));
+        d.insert("BitsPerComponent".to_string(), PdfObject::Int(i64::from(bit_depth)));
         d.insert("Filter".to_string(), PdfObject::Name("FlateDecode".to_string()));
+        d.insert("DecodeParms".to_string(), PdfObject::Dict(decode_parms));
         return Ok((PdfObject::Stream { dict: d, data: idat }, w.max(1), h.max(1)));
     }
 
@@ -495,6 +510,21 @@ pub fn apply_edits_and_export(
     if !needs_font_obj {
         // Avoid emitting unused subset font objects in incremental updates
         objects.remove(&subset_font.font_obj_id);
+    }
+
+    // Form field updates (signature-safe when flatten == false)
+    if let Some(ref fvals) = opts.form_values {
+        if !fvals.is_empty() {
+            apply_form_values_into(
+                ctx,
+                fvals,
+                flatten,
+                custom_fonts,
+                &mut objects,
+                &mut next_id,
+                &mut modified_ids,
+            )?;
+        }
     }
 
     // Metadata updates (/Info dict)

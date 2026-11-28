@@ -283,6 +283,7 @@ function createDocumentHandle(
               metadata: options.metadata,
               redactions: options.redactions,
               contentPatches: options.contentPatches,
+              formValues: options.formValues,
               saveMode: options.saveMode,
               flatten: options.flatten,
               stripDangerousActions: options.stripDangerousActions,
@@ -561,6 +562,13 @@ export async function generatePdf(
         children: b.children.map(mapBlock),
       };
     }
+    if (b.kind === "image") {
+      return {
+        ...b,
+        bytes: Array.from(b.bytes),
+        bytesLen: b.bytes.byteLength,
+      };
+    }
     return b;
   };
   const mappedBlocks = spec.blocks.map(mapBlock);
@@ -571,6 +579,7 @@ export async function generatePdf(
       {
         spec: {
           title: spec.title,
+          metadata: spec.metadata,
           pageSize: spec.pageSize,
           orientation: spec.orientation,
           marginsPt: spec.marginsPt,

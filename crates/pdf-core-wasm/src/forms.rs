@@ -201,7 +201,16 @@ pub fn get_form_fields(ctx: &PdfDocContext) -> Result<Vec<AcroFormFieldMeta>, Pd
     Ok(out)
 }
 
-pub fn fill_form(ctx: &PdfDocContext, opts: &FillFormOpts) -> Result<Vec<u8>, PdfWasmError> {
+#[allow(clippy::too_many_arguments)]
+pub fn apply_form_values_into(
+    ctx: &PdfDocContext,
+    values: &BTreeMap<String, serde_json::Value>,
+    flatten: bool,
+    custom_fonts: &BTreeMap<String, Vec<u8>>,
+    objects: &mut BTreeMap<PdfObjId, PdfObject>,
+    next_id: &mut u32,
+    modified_ids: &mut BTreeSet<PdfObjId>,
+) -> Result<(), PdfWasmError> {
     let model = &ctx.document;
     let root_dict = model
         .trailer
@@ -247,7 +256,7 @@ pub fn fill_form(ctx: &PdfDocContext, opts: &FillFormOpts) -> Result<Vec<u8>, Pd
     needed_chars.insert(' ');
     needed_chars.insert('X');
 
-    for (fname, val) in &opts.values {
+    for (fname, val) in values {
         let Some(meta) = meta_by_name.get(fname) else {
             return Err(PdfWasmError::new(
                 "PDF4001_FORM_FIELD_NOT_FOUND",
@@ -306,29 +315,23 @@ pub fn fill_form(ctx: &PdfDocContext, opts: &FillFormOpts) -> Result<Vec<u8>, Pd
         }
     }
 
-    let mut objects = model.objects.clone();
-    let trailer = model.trailer.clone();
-    let mut next_id = objects.keys().map(|(o, _)| *o).max().unwrap_or(1) + 1;
-
-    let empty_fonts = BTreeMap::new();
-    let custom_fonts = opts.fonts.as_ref().unwrap_or(&empty_fonts);
     let font_bytes = resolve_font_bytes(custom_fonts, "default");
     let subset_font = check_glyph_coverage_and_subset(
         font_bytes,
         "default",
         &needed_chars,
-        &mut objects,
-        &mut next_id,
+        objects,
+        next_id,
     )?;
+    modified_ids.insert(subset_font.font_obj_id);
 
-    // Build /DR /Font << /F1 ... >> and NeedAppearances false on AcroForm
     if let Some(acro_ref) = root_dict.get("AcroForm").and_then(PdfObject::as_ref) {
         if let Some(PdfObject::Dict(ref mut adict)) = objects.get_mut(&acro_ref) {
             adict.insert("NeedAppearances".to_string(), PdfObject::Bool(false));
+            modified_ids.insert(acro_ref);
         }
     }
 
-    let flatten = opts.flatten.unwrap_or(false);
     let mut flattened_draws: BTreeMap<usize, Vec<(PdfObjId, PdfRectPt)>> = BTreeMap::new();
 
     let field_ids: Vec<PdfObjId> = acro
@@ -346,7 +349,7 @@ pub fn fill_form(ctx: &PdfDocContext, opts: &FillFormOpts) -> Result<Vec<u8>, Pd
             .and_then(PdfObject::as_bytes)
             .map(decode_pdf_text_string)
             .unwrap_or_default();
-        let Some(new_val) = opts.values.get(&fname) else {
+        let Some(new_val) = values.get(&fname) else {
             continue;
         };
         let Some(meta) = meta_by_name.get(&fname) else {
@@ -388,8 +391,8 @@ pub fn fill_form(ctx: &PdfDocContext, opts: &FillFormOpts) -> Result<Vec<u8>, Pd
             }
         };
 
-        let ap_id = (next_id, 0);
-        next_id += 1;
+        let ap_id = (*next_id, 0);
+        *next_id += 1;
         let mut ap_dict = BTreeMap::new();
         ap_dict.insert("Type".to_string(), PdfObject::Name("XObject".to_string()));
         ap_dict.insert("Subtype".to_string(), PdfObject::Name("Form".to_string()));
@@ -428,6 +431,7 @@ pub fn fill_form(ctx: &PdfDocContext, opts: &FillFormOpts) -> Result<Vec<u8>, Pd
                 data: ap_stream_text.into_bytes(),
             },
         );
+        modified_ids.insert(ap_id);
 
         if flatten {
             flattened_draws
@@ -464,6 +468,7 @@ pub fn fill_form(ctx: &PdfDocContext, opts: &FillFormOpts) -> Result<Vec<u8>, Pd
             let mut ap_map = BTreeMap::new();
             ap_map.insert("N".to_string(), PdfObject::Ref(ap_id.0, 0));
             fdict.insert("AP".to_string(), PdfObject::Dict(ap_map));
+            modified_ids.insert(fid);
         }
     }
 
@@ -480,8 +485,8 @@ pub fn fill_form(ctx: &PdfDocContext, opts: &FillFormOpts) -> Result<Vec<u8>, Pd
                         rect.x, rect.y
                     ));
                 }
-                let extra_stream_id = (next_id, 0);
-                next_id += 1;
+                let extra_stream_id = (*next_id, 0);
+                *next_id += 1;
                 objects.insert(
                     extra_stream_id,
                     PdfObject::Stream {
@@ -518,10 +523,29 @@ pub fn fill_form(ctx: &PdfDocContext, opts: &FillFormOpts) -> Result<Vec<u8>, Pd
         }
     }
 
+    Ok(())
+}
+
+pub fn fill_form(ctx: &PdfDocContext, opts: &FillFormOpts) -> Result<Vec<u8>, PdfWasmError> {
+    let model = &ctx.document;
+    let mut objects = model.objects.clone();
+    let trailer = model.trailer.clone();
+    let mut next_id = objects.keys().map(|(o, _)| *o).max().unwrap_or(1) + 1;
+    let mut modified_ids = BTreeSet::new();
+    let empty_fonts = BTreeMap::new();
+    let custom_fonts = opts.fonts.as_ref().unwrap_or(&empty_fonts);
+    apply_form_values_into(
+        ctx,
+        &opts.values,
+        opts.flatten.unwrap_or(false),
+        custom_fonts,
+        &mut objects,
+        &mut next_id,
+        &mut modified_ids,
+    )?;
     if opts.strip_dangerous_actions.unwrap_or(true) {
         strip_dangerous_actions(&mut objects, &trailer);
     }
-
     Ok(serialize_pdf(&objects, &trailer))
 }
 

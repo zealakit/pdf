@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pdf_common::error::PdfWasmError;
 use serde::Deserialize;
 
+use crate::edits::MetadataPatchInput;
 use crate::generate::{GeneratePdfInput, MarginsPt, PdfBlockInput};
 use crate::pagination::{
     generate_pdf_with_meta, GeneratePdfMeta, PaginationWarning, PdfListItemInput,
@@ -36,6 +37,8 @@ pub struct HtmlConvertInput {
     pub fonts: Option<BTreeMap<String, Vec<u8>>>,
     pub asset_warnings: Option<Vec<AssetWarningInput>>,
     pub title: Option<String>,
+    pub metadata: Option<MetadataPatchInput>,
+    pub resolved_images: Option<BTreeMap<String, Vec<u8>>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -521,8 +524,30 @@ fn gather_plain_text(node: &PdfStyledNodeInput, out: &mut String) {
     }
 }
 
+fn strip_html_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+            }
+            '>' => {
+                in_tag = false;
+                if !out.ends_with(' ') && !out.is_empty() {
+                    out.push(' ');
+                }
+            }
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn map_node_to_blocks(
     node: &PdfStyledNodeInput,
+    resolved_images: &BTreeMap<String, Vec<u8>>,
     seen_css: &mut BTreeSet<String>,
     warnings: &mut Vec<PaginationWarning>,
     out: &mut Vec<PdfBlockInput>,
@@ -674,7 +699,14 @@ fn map_node_to_blocks(
                 .cloned()
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "Image".to_string());
+            let src_bytes = node
+                .attrs
+                .as_ref()
+                .and_then(|a| a.get("src"))
+                .and_then(|src| resolved_images.get(src))
+                .cloned();
             out.push(PdfBlockInput::Image {
+                bytes: src_bytes,
                 bytes_offset: 0,
                 bytes_len: 1,
                 width_pt: w,
@@ -686,13 +718,24 @@ fn map_node_to_blocks(
         "table" => {
             let mut headers: Vec<String> = Vec::new();
             let mut rows: Vec<Vec<String>> = Vec::new();
+            let mut active_rowspans: Vec<usize> = Vec::new();
             let mut collect_tr = |tr: &PdfStyledNodeInput, in_thead: bool| {
                 let mut cells = Vec::new();
+                let mut col_idx = 0usize;
+                let mut next_rowspans: Vec<usize> = Vec::new();
+                let flush_carried = |idx: &mut usize, out_cells: &mut Vec<String>, next_rs: &mut Vec<usize>| {
+                    while *idx < active_rowspans.len() && active_rowspans[*idx] > 0 {
+                        out_cells.push(String::new());
+                        next_rs.push(active_rowspans[*idx].saturating_sub(1));
+                        *idx += 1;
+                    }
+                };
                 if let Some(ref ch) = tr.children {
                     for cell in ch {
                         if cell.tag_name.eq_ignore_ascii_case("th")
                             || cell.tag_name.eq_ignore_ascii_case("td")
                         {
+                            flush_carried(&mut col_idx, &mut cells, &mut next_rowspans);
                             let mut txt = String::new();
                             gather_plain_text(cell, &mut txt);
                             let colspan = cell
@@ -702,13 +745,26 @@ fn map_node_to_blocks(
                                 .and_then(|s| s.parse::<usize>().ok())
                                 .unwrap_or(1)
                                 .max(1);
+                            let rowspan = cell
+                                .attrs
+                                .as_ref()
+                                .and_then(|a| a.get("rowspan"))
+                                .and_then(|s| s.parse::<usize>().ok())
+                                .unwrap_or(1)
+                                .max(1);
                             cells.push(txt.trim().to_string());
+                            next_rowspans.push(rowspan.saturating_sub(1));
+                            col_idx += 1;
                             for _ in 1..colspan {
                                 cells.push(String::new());
+                                next_rowspans.push(rowspan.saturating_sub(1));
+                                col_idx += 1;
                             }
                         }
                     }
                 }
+                flush_carried(&mut col_idx, &mut cells, &mut next_rowspans);
+                active_rowspans = next_rowspans;
                 if !cells.is_empty() {
                     if in_thead && headers.is_empty() {
                         headers = cells;
@@ -771,6 +827,54 @@ fn map_node_to_blocks(
             });
         }
         _ => {
+            let is_flex_row = st
+                .get("display")
+                .is_some_and(|v| v.to_ascii_lowercase().contains("flex"))
+                && st
+                    .get("flex-direction")
+                    .map(|v| v.to_ascii_lowercase())
+                    .as_deref()
+                    != Some("column");
+            if is_flex_row {
+                if let Some(ref children) = node.children {
+                    let mut cells: Vec<serde_json::Value> = Vec::new();
+                    for c in children {
+                        let mut runs = Vec::new();
+                        collect_inline_runs(c, None, false, false, false, None, None, &mut runs);
+                        if !runs.is_empty() {
+                            if let Ok(val) = serde_json::to_value(serde_json::json!({
+                                "runs": runs,
+                            })) {
+                                cells.push(val);
+                            }
+                        } else {
+                            let mut txt = String::new();
+                            gather_plain_text(c, &mut txt);
+                            let trimmed = txt.trim();
+                            if !trimmed.is_empty() {
+                                cells.push(serde_json::json!({
+                                    "text": trimmed,
+                                }));
+                            }
+                        }
+                    }
+                    if !cells.is_empty() {
+                        let col_count = cells.len();
+                        let headers = vec![String::new(); col_count];
+                        out.push(PdfBlockInput::Table {
+                            headers,
+                            rows: Vec::new(),
+                            columns: None,
+                            rich_rows: Some(vec![cells]),
+                            repeat_header: Some(false),
+                            wide_table_strategy: Some("scale-to-fit".to_string()),
+                            pinned_column_count: None,
+                            pagination: policy,
+                        });
+                        return;
+                    }
+                }
+            }
             let has_box_style = st.contains_key("border")
                 || st.contains_key("border-color")
                 || st.contains_key("background-color")
@@ -779,7 +883,7 @@ fn map_node_to_blocks(
                 let mut inner_blocks = Vec::new();
                 if let Some(ref children) = node.children {
                     for c in children {
-                        map_node_to_blocks(c, seen_css, warnings, &mut inner_blocks);
+                        map_node_to_blocks(c, resolved_images, seen_css, warnings, &mut inner_blocks);
                     }
                 }
                 if !inner_blocks.is_empty() {
@@ -799,7 +903,7 @@ fn map_node_to_blocks(
                 }
             } else if let Some(ref children) = node.children {
                 for c in children {
-                    map_node_to_blocks(c, seen_css, warnings, out);
+                    map_node_to_blocks(c, resolved_images, seen_css, warnings, out);
                 }
             }
         }
@@ -841,24 +945,29 @@ pub fn convert_html_to_pdf(
 
     let mut seen_css = BTreeSet::new();
     let mut blocks = Vec::new();
-    map_node_to_blocks(&root_node, &mut seen_css, &mut warnings, &mut blocks);
+    let empty_images = BTreeMap::new();
+    let resolved_images = input.resolved_images.as_ref().unwrap_or(&empty_images);
+    map_node_to_blocks(
+        &root_node,
+        resolved_images,
+        &mut seen_css,
+        &mut warnings,
+        &mut blocks,
+    );
 
-    let header_text = input.header_text.clone().or_else(|| {
-        input
-            .header_html
-            .as_deref()
-            .map(|h| h.replace(['<', '>'], " "))
-    });
-    let footer_text = input.footer_text.clone().or_else(|| {
-        input
-            .footer_html
-            .as_deref()
-            .map(|f| f.replace(['<', '>'], " "))
-    });
+    let header_text = input
+        .header_text
+        .clone()
+        .or_else(|| input.header_html.as_deref().map(strip_html_tags));
+    let footer_text = input
+        .footer_text
+        .clone()
+        .or_else(|| input.footer_html.as_deref().map(strip_html_tags));
 
     generate_pdf_with_meta(
         &GeneratePdfInput {
             title: input.title.clone(),
+            metadata: input.metadata.clone(),
             page_size: input.page_size.clone(),
             orientation: input.orientation.clone(),
             margins_pt: input.margins_pt.clone(),

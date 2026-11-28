@@ -125,6 +125,7 @@ async function resolveImageUrl(
   onAssetError: "placeholder" | "omit" | "throw",
   signal: AbortSignal | undefined,
   warnings: HtmlAssetWarning[],
+  resolvedImages: Record<string, number[]>,
 ): Promise<boolean> {
   const safeUrl = isSafeAssetUrl(rawSrc, baseUrl);
   if (safeUrl === null) {
@@ -148,24 +149,36 @@ async function resolveImageUrl(
   }
 
   try {
+    let bytes: Uint8Array;
     if (assetFetcher !== undefined) {
-      await assetFetcher(safeUrl, signal);
-      return true;
+      bytes = await assetFetcher(safeUrl, signal);
+    } else if (safeUrl.startsWith("data:")) {
+      const comma = safeUrl.indexOf(",");
+      if (comma !== -1 && safeUrl.slice(0, comma).includes(";base64")) {
+        const bin = atob(safeUrl.slice(comma + 1));
+        bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) {
+          bytes[i] = bin.charCodeAt(i);
+        }
+      } else {
+        bytes = new Uint8Array(0);
+      }
+    } else {
+      if (typeof fetch !== "function") {
+        throw new Error("fetch_unavailable");
+      }
+      const resp = await fetch(
+        safeUrl,
+        signal !== undefined ? { signal } : undefined,
+      );
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      bytes = new Uint8Array(await resp.arrayBuffer());
     }
-    if (safeUrl.startsWith("data:")) {
-      return true;
+    if (bytes.byteLength > 0 && bytes.byteLength <= 4_194_304) {
+      resolvedImages[rawSrc] = Array.from(bytes);
     }
-    if (typeof fetch !== "function") {
-      throw new Error("fetch_unavailable");
-    }
-    const resp = await fetch(
-      safeUrl,
-      signal !== undefined ? { signal } : undefined,
-    );
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}`);
-    }
-    await resp.arrayBuffer();
     return true;
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
@@ -200,6 +213,7 @@ async function walkNode(
     readonly onAssetError: "placeholder" | "omit" | "throw";
     readonly signal?: AbortSignal | undefined;
     readonly warnings: HtmlAssetWarning[];
+    readonly resolvedImages: Record<string, number[]>;
   },
 ): Promise<PdfStyledNode | null> {
   if (node.nodeType === 3) {
@@ -232,6 +246,7 @@ async function walkNode(
       opts.onAssetError,
       opts.signal,
       opts.warnings,
+      opts.resolvedImages,
     );
     if (!keep) {
       return null;
@@ -284,6 +299,7 @@ export async function captureElementSnapshot(
 ): Promise<{
   readonly snapshot: PdfDomSnapshot;
   readonly assetWarnings: readonly HtmlAssetWarning[];
+  readonly resolvedImages: Readonly<Record<string, number[]>>;
 }> {
   const doc = element.ownerDocument;
   const view = doc?.defaultView as ViewReflect | undefined;
@@ -302,12 +318,14 @@ export async function captureElementSnapshot(
   }
 
   const assetWarnings: HtmlAssetWarning[] = [];
+  const resolvedImages: Record<string, number[]> = {};
   const root = await walkNode(element as unknown as DomNodeReflect, view, {
     baseUrl: options.baseUrl,
     assetFetcher: options.assetFetcher,
     onAssetError: options.onAssetError ?? "placeholder",
     signal: options.signal,
     warnings: assetWarnings,
+    resolvedImages,
   });
 
   if (root === null) {
@@ -327,6 +345,7 @@ export async function captureElementSnapshot(
       baseUrl: options.baseUrl,
     },
     assetWarnings,
+    resolvedImages,
   };
 }
 
@@ -340,8 +359,12 @@ export async function checkHtmlStringAssets(
     readonly onAssetError?: "placeholder" | "omit" | "throw" | undefined;
     readonly signal?: AbortSignal | undefined;
   },
-): Promise<readonly HtmlAssetWarning[]> {
+): Promise<{
+  readonly warnings: readonly HtmlAssetWarning[];
+  readonly resolvedImages: Readonly<Record<string, number[]>>;
+}> {
   const warnings: HtmlAssetWarning[] = [];
+  const resolvedImages: Record<string, number[]> = {};
   const policy = options.onAssetError ?? "placeholder";
   const imgSrcRe = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
   for (const match of html.matchAll(imgSrcRe)) {
@@ -354,8 +377,9 @@ export async function checkHtmlStringAssets(
         policy,
         options.signal,
         warnings,
+        resolvedImages,
       );
     }
   }
-  return warnings;
+  return { warnings, resolvedImages };
 }

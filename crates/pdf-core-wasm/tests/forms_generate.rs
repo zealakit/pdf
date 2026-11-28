@@ -168,6 +168,7 @@ fn generates_multipage_table_report_with_repeating_header_and_page_numbers() {
     }
     let bytes = generate_pdf(&GeneratePdfInput {
         title: Some("Báo cáo".to_string()),
+        metadata: None,
         page_size: Some(serde_json::json!("A4")),
         orientation: Some("portrait".to_string()),
         margins_pt: Some(MarginsPt {

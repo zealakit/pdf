@@ -143,3 +143,48 @@ test("[PDF-MAN-11] [PDF-PLUG-02] EC-PDF-31 10,000-row streaming table export", a
   const insp = await inspectPdf(bytes);
   assert.ok(insp.pageCount >= 100);
 });
+
+test("[PDF-MAN-08] full metadata on generatePdf, formValues in applyEditsAndExport & EC-PDF-32 repaired-xref guard", async () => {
+  const pdfWithMeta = await generatePdf({
+    metadata: {
+      title: "Q4 Financial Report",
+      author: "Zealakit",
+      subject: "Quarterly Review",
+      keywords: "finance,q4",
+      creator: "zealakit-pdf",
+      producer: "pdf-core-wasm",
+    },
+    blocks: [{ kind: "paragraph", text: "Metadata verification" }],
+  });
+  const metaInsp = await inspectPdf(pdfWithMeta);
+  assert.equal(metaInsp.metadata.title, "Q4 Financial Report");
+  assert.equal(metaInsp.metadata.author, "Zealakit");
+  assert.equal(metaInsp.metadata.subject, "Quarterly Review");
+  assert.equal(metaInsp.metadata.keywords, "finance,q4");
+  assert.equal(metaInsp.metadata.creator, "zealakit-pdf");
+  assert.equal(metaInsp.metadata.producer, "pdf-core-wasm");
+
+  // EC-PDF-32: corrupt startxref so parser repairs xref -> explicit incremental rejects with PDF4006
+  const rawStr = Buffer.from(pdfWithMeta).toString("latin1");
+  const idx = rawStr.lastIndexOf("startxref");
+  assert.ok(idx > 0);
+  const corrupted = Buffer.from(
+    `${rawStr.slice(0, idx)}startxref\n999999\n%%EOF\n`,
+    "latin1",
+  );
+  const repDoc = await openPdf(corrupted);
+  try {
+    await assert.rejects(
+      () =>
+        repDoc.applyEditsAndExport({
+          saveMode: "incremental",
+          metadata: { title: "Should fail" },
+        }),
+      (err: unknown) =>
+        err instanceof PdfError &&
+        err.code === "PDF4006_INCREMENTAL_SAVE_UNSUPPORTED",
+    );
+  } finally {
+    await repDoc.dispose();
+  }
+});

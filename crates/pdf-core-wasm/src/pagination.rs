@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pdf_common::error::PdfWasmError;
 use serde::{Deserialize, Serialize};
 
+use crate::edits::build_image_xobject;
 use crate::fonts::{
     check_glyph_coverage_and_subset, encode_text_as_hex_gids, measure_text_pt, resolve_font_bytes,
 };
@@ -10,7 +11,7 @@ use crate::generate::{GeneratePdfInput, MarginsPt, PdfBlockInput};
 use crate::manipulate::serialize_pdf;
 use crate::parser::{PdfObjId, PdfObject};
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PdfTextRunInput {
     pub text: String,
@@ -82,6 +83,13 @@ pub struct PaginationWarning {
 pub struct GeneratePdfMeta {
     pub page_count: usize,
     pub warnings: Vec<PaginationWarning>,
+}
+
+#[derive(Debug, Clone)]
+struct ImagePlacement {
+    page_idx: usize,
+    name: String,
+    obj_id: PdfObjId,
 }
 
 #[derive(Debug, Clone)]
@@ -603,6 +611,7 @@ pub fn generate_pdf_with_meta(
     let mut page_streams: Vec<String> = vec![String::new()];
     let mut heading_bookmarks: Vec<(String, usize, f64)> = Vec::new();
     let mut link_rects: Vec<LinkRect> = Vec::new();
+    let mut image_placements: Vec<ImagePlacement> = Vec::new();
     let mut warnings = extra_warnings;
 
     let top_y = page_h - margins.top;
@@ -630,6 +639,9 @@ pub fn generate_pdf_with_meta(
         page_streams: &mut Vec<String>,
         heading_bookmarks: &mut Vec<(String, usize, f64)>,
         link_rects: &mut Vec<LinkRect>,
+        image_placements: &mut Vec<ImagePlacement>,
+        objects: &mut BTreeMap<PdfObjId, PdfObject>,
+        next_id: &mut u32,
         warnings: &mut Vec<PaginationWarning>,
         char_to_gid: &BTreeMap<char, u16>,
         widths: &BTreeMap<u16, u16>,
@@ -985,10 +997,10 @@ pub fn generate_pdf_with_meta(
                     padding_pt,
                     border_width_pt,
                     border_color,
+                    border_radius_pt,
                     background_color,
                     children,
                     pagination,
-                    ..
                 } => {
                     let pad = padding_pt.unwrap_or(10.0);
                     let bw = border_width_pt.unwrap_or(1.0);
@@ -1024,6 +1036,9 @@ pub fn generate_pdf_with_meta(
                         page_streams,
                         heading_bookmarks,
                         link_rects,
+                        image_placements,
+                        objects,
+                        next_id,
                         warnings,
                         char_to_gid,
                         widths,
@@ -1032,25 +1047,40 @@ pub fn generate_pdf_with_meta(
                     if page_streams.len() - 1 == start_page {
                         let box_h = (start_y - *cursor_y).max(pad * 2.0);
                         let (br, bg, bb) = parse_css_color(border_color.as_deref(), (0.8, 0.84, 0.89));
+                        let rad = border_radius_pt
+                            .unwrap_or(0.0)
+                            .max(0.0)
+                            .min((avail_w * 0.5).min(box_h * 0.5));
+                        let bx = x_left;
+                        let by = start_y - box_h;
+                        let path_ops = if rad > 0.5 {
+                            let k = 0.5522847498 * rad;
+                            format!(
+                                "{:.2} {:.2} m {:.2} {:.2} l {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} l {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} l {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} l {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c h",
+                                bx + rad, by,
+                                bx + avail_w - rad, by,
+                                bx + avail_w - rad + k, by, bx + avail_w, by + rad - k, bx + avail_w, by + rad,
+                                bx + avail_w, by + box_h - rad,
+                                bx + avail_w, by + box_h - rad + k, bx + avail_w - rad + k, by + box_h, bx + avail_w - rad, by + box_h,
+                                bx + rad, by + box_h,
+                                bx + rad - k, by + box_h, bx, by + box_h - rad + k, bx, by + box_h - rad,
+                                bx, by + rad,
+                                bx, by + rad - k, bx + rad - k, by, bx + rad, by,
+                            )
+                        } else {
+                            format!("{bx:.2} {by:.2} {avail_w:.2} {box_h:.2} re")
+                        };
                         if let Some(cur) = page_streams.last_mut() {
                             let mut prefix = String::new();
                             if let Some(ref bgc) = background_color {
                                 let (bgr, bgg, bgb) = parse_css_color(Some(bgc), (0.98, 0.99, 1.0));
                                 prefix.push_str(&format!(
-                                    "q {bgr:.3} {bgg:.3} {bgb:.3} rg {:.2} {:.2} {:.2} {:.2} re f Q\n",
-                                    x_left,
-                                    start_y - box_h,
-                                    avail_w,
-                                    box_h
+                                    "q {bgr:.3} {bgg:.3} {bgb:.3} rg {path_ops} f Q\n"
                                 ));
                             }
                             if bw > 0.0 {
                                 prefix.push_str(&format!(
-                                    "q {br:.3} {bg:.3} {bb:.3} RG {bw:.2} w {:.2} {:.2} {:.2} {:.2} re S Q\n",
-                                    x_left,
-                                    start_y - box_h,
-                                    avail_w,
-                                    box_h
+                                    "q {br:.3} {bg:.3} {bb:.3} RG {bw:.2} w {path_ops} S Q\n"
                                 ));
                             }
                             if !prefix.is_empty() {
@@ -1258,28 +1288,54 @@ pub fn generate_pdf_with_meta(
                     }
                 }
                 PdfBlockInput::Image {
+                    bytes,
                     width_pt,
                     height_pt,
                     alt_text,
                     ..
                 } => {
                     let ih = height_pt.unwrap_or(*width_pt * 0.6).min(content_h);
+                    let iw = (*width_pt).min(avail_w);
                     ensure_space(ih, cursor_y, page_streams);
-                    if let Some(alt) = alt_text {
-                        if let Some(cur) = page_streams.last_mut() {
-                            cur.push_str(&format!(
-                                "q 0.95 0.96 0.98 rg 0.65 0.70 0.78 RG 0.75 w {:.2} {:.2} {:.2} {:.2} re B Q\n",
-                                x_left,
-                                *cursor_y - ih,
-                                (*width_pt).min(avail_w),
-                                ih
-                            ));
-                            let hex = encode_text_as_hex_gids(alt, char_to_gid);
-                            cur.push_str(&format!(
-                                "BT /F1 9 Tf {:.2} {:.2} Td {hex} Tj ET\n",
-                                x_left + 6.0,
-                                *cursor_y - (ih * 0.5)
-                            ));
+                    let p_idx = page_streams.len() - 1;
+                    let mut embedded = false;
+                    if let Some(raw) = bytes.as_deref().filter(|b| !b.is_empty()) {
+                        if let Ok((xobj, _, _)) = build_image_xobject(raw) {
+                            let img_id = (*next_id, 0);
+                            *next_id += 1;
+                            let xname = format!("ImGen{}", img_id.0);
+                            objects.insert(img_id, xobj);
+                            image_placements.push(ImagePlacement {
+                                page_idx: p_idx,
+                                name: xname.clone(),
+                                obj_id: img_id,
+                            });
+                            if let Some(cur) = page_streams.last_mut() {
+                                cur.push_str(&format!(
+                                    "q {iw:.2} 0 0 {ih:.2} {x_left:.2} {:.2} cm /{xname} Do Q\n",
+                                    *cursor_y - ih
+                                ));
+                            }
+                            embedded = true;
+                        }
+                    }
+                    if !embedded {
+                        if let Some(alt) = alt_text {
+                            if let Some(cur) = page_streams.last_mut() {
+                                cur.push_str(&format!(
+                                    "q 0.95 0.96 0.98 rg 0.65 0.70 0.78 RG 0.75 w {:.2} {:.2} {:.2} {:.2} re B Q\n",
+                                    x_left,
+                                    *cursor_y - ih,
+                                    iw,
+                                    ih
+                                ));
+                                let hex = encode_text_as_hex_gids(alt, char_to_gid);
+                                cur.push_str(&format!(
+                                    "BT /F1 9 Tf {:.2} {:.2} Td {hex} Tj ET\n",
+                                    x_left + 6.0,
+                                    *cursor_y - (ih * 0.5)
+                                ));
+                            }
                         }
                     }
                     *cursor_y -= ih + 6.0;
@@ -1301,6 +1357,9 @@ pub fn generate_pdf_with_meta(
         &mut page_streams,
         &mut heading_bookmarks,
         &mut link_rects,
+        &mut image_placements,
+        &mut objects,
+        &mut next_id,
         &mut warnings,
         &subset_font.char_to_gid,
         &subset_font.glyph_widths_1000,
@@ -1396,6 +1455,16 @@ pub fn generate_pdf_with_meta(
         );
         let mut res_dict = BTreeMap::new();
         res_dict.insert("Font".to_string(), PdfObject::Dict(font_res));
+        let mut xobj_res = BTreeMap::new();
+        for img in image_placements.iter().filter(|im| im.page_idx == idx) {
+            xobj_res.insert(
+                img.name.clone(),
+                PdfObject::Ref(img.obj_id.0, img.obj_id.1),
+            );
+        }
+        if !xobj_res.is_empty() {
+            res_dict.insert("XObject".to_string(), PdfObject::Dict(xobj_res));
+        }
         pdict.insert("Resources".to_string(), PdfObject::Dict(res_dict));
         objects.insert(page_id, PdfObject::Dict(pdict));
         page_ids.push(page_id);
@@ -1460,10 +1529,29 @@ pub fn generate_pdf_with_meta(
     let mut trailer = BTreeMap::new();
     trailer.insert("Root".to_string(), PdfObject::Ref(1, 0));
 
-    if let Some(ref title) = spec.title {
-        let info_id = (objects.keys().map(|(o, _)| *o).max().unwrap_or(2) + 1, 0);
-        let mut info = BTreeMap::new();
+    let mut info = BTreeMap::new();
+    let eff_title = spec
+        .metadata
+        .as_ref()
+        .and_then(|m| m.title.as_ref())
+        .or(spec.title.as_ref());
+    if let Some(title) = eff_title {
         info.insert("Title".to_string(), PdfObject::Str(title.as_bytes().to_vec()));
+    }
+    if let Some(ref meta) = spec.metadata {
+        let mut put_meta = |k: &str, v: &Option<String>| {
+            if let Some(s) = v {
+                info.insert(k.to_string(), PdfObject::Str(s.as_bytes().to_vec()));
+            }
+        };
+        put_meta("Author", &meta.author);
+        put_meta("Subject", &meta.subject);
+        put_meta("Keywords", &meta.keywords);
+        put_meta("Creator", &meta.creator);
+        put_meta("Producer", &meta.producer);
+    }
+    if !info.is_empty() {
+        let info_id = (objects.keys().map(|(o, _)| *o).max().unwrap_or(2) + 1, 0);
         objects.insert(info_id, PdfObject::Dict(info));
         trailer.insert("Info".to_string(), PdfObject::Ref(info_id.0, 0));
     }

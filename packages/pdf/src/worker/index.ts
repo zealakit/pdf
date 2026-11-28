@@ -9,6 +9,7 @@ import {
   callCoreHandleOptsJson,
   callCoreMergeBytes,
   callCoreOpen,
+  callCoreSignFinalize,
   callCoreTwoHandlesOptsJson,
   setCoreWasmSource,
 } from "../wasm-bridge.js";
@@ -152,6 +153,22 @@ export async function dispatchWorkerOp(
         "pdf_optimize_pdf",
         p["handleId"] as number,
         p["options"] ?? {},
+      );
+    case "signPrepare":
+      return callCoreHandleOptsBytesAndMeta(
+        "pdf_sign_prepare",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
+    case "signFinalize":
+      return callCoreSignFinalize(
+        p["pdfBytes"] as Uint8Array,
+        p["options"] ?? {},
+      );
+    case "verifySignaturesInspect":
+      return callCoreHandleJson(
+        "pdf_verify_signatures_inspect",
+        p["handleId"] as number,
       );
     default:
       throw new PdfError(

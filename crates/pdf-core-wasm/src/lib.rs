@@ -1,5 +1,6 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+pub mod cms;
 pub mod decrypt;
 pub mod diff;
 pub mod edits;
@@ -427,6 +428,44 @@ pub extern "C" fn pdf_optimize_pdf(handle_id: u32, opts_ptr: u32, opts_len: u32)
     };
     match store::with_handle(handle_id, |ctx| optimize::optimize_pdf(ctx, &opts)) {
         Ok((bytes, meta)) => write_ok(bytes, serde_json::to_vec(&meta).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_sign_prepare(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_required::<cms::PrepareSignOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| cms::prepare_pades_sign(ctx, &opts)) {
+        Ok((bytes, meta)) => write_ok(bytes, serde_json::to_vec(&meta).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_sign_finalize(
+    pdf_ptr: u32,
+    pdf_len: u32,
+    opts_ptr: u32,
+    opts_len: u32,
+) -> u32 {
+    let opts = match parse_opts_required::<cms::FinalizeSignOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    let pdf_bytes = with_input_bytes(pdf_ptr, pdf_len, |raw| Ok(raw.to_vec()));
+    match pdf_bytes.and_then(|bytes| cms::finalize_pades_sign(bytes, &opts)) {
+        Ok(out) => write_ok(out, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_verify_signatures_inspect(handle_id: u32) -> u32 {
+    match store::with_handle(handle_id, |ctx| Ok(cms::extract_signatures_for_verify(ctx))) {
+        Ok(items) => write_ok(Vec::new(), serde_json::to_vec(&items).unwrap_or_default()),
         Err(e) => write_err(&e),
     }
 }

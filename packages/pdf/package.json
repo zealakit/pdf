@@ -53,6 +53,13 @@
       "bun": "./dist/diff/node.js",
       "default": "./dist/diff/index.js"
     },
+    "./sign": {
+      "types": "./dist/sign/index.d.ts",
+      "browser": "./dist/sign/browser.js",
+      "node": "./dist/sign/node.js",
+      "bun": "./dist/sign/node.js",
+      "default": "./dist/sign/index.js"
+    },
     "./render": {
       "types": "./dist/render/index.d.ts",
       "browser": "./dist/render/browser.js",

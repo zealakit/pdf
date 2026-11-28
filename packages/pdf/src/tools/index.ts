@@ -632,6 +632,16 @@ export function createPdfToolExecutor(
             },
           };
         }
+        case "pdf_verify_signatures": {
+          const { verifyPdfSignatures } = await import("../sign/index.js");
+          const fileRef = String(args["fileRef"] ?? "");
+          const bytes = await host.getBytes(fileRef);
+          const report = await verifyPdfSignatures(bytes, { limits });
+          return {
+            ok: true,
+            data: report,
+          };
+        }
         default:
           throw new PdfError(
             "PDF1006_INVALID_TOOL_ARGS",

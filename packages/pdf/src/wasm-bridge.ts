@@ -100,6 +100,18 @@ type WasmExports = {
     optsPtr: number,
     optsLen: number,
   ) => number;
+  readonly pdf_sign_prepare: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_sign_finalize: (
+    pdfPtr: number,
+    pdfLen: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_verify_signatures_inspect: (handleId: number) => number;
 };
 
 let coreExports: WasmExports | null = null;
@@ -292,7 +304,11 @@ export async function callCoreClose(handleId: number): Promise<void> {
 }
 
 export async function callCoreHandleJson<T>(
-  fnName: "pdf_inspect" | "pdf_extract_outline" | "pdf_get_fields",
+  fnName:
+    | "pdf_inspect"
+    | "pdf_extract_outline"
+    | "pdf_get_fields"
+    | "pdf_verify_signatures_inspect",
   handleId: number,
 ): Promise<T> {
   const exp = await ensureCoreWasm();
@@ -413,7 +429,7 @@ export async function callCoreTwoHandlesOptsJson<T>(
 }
 
 export async function callCoreHandleOptsBytesAndMeta<T>(
-  fnName: "pdf_optimize_pdf",
+  fnName: "pdf_optimize_pdf" | "pdf_sign_prepare",
   handleId: number,
   opts: unknown,
 ): Promise<{ readonly bytes: Uint8Array; readonly meta: T }> {
@@ -428,4 +444,20 @@ export async function callCoreHandleOptsBytesAndMeta<T>(
     bytes: res?.out ?? new Uint8Array(0),
     meta: JSON.parse(res?.metaText ?? "{}") as T,
   };
+}
+
+export async function callCoreSignFinalize(
+  pdfBytes: Uint8Array,
+  opts: unknown,
+): Promise<Uint8Array> {
+  const exp = await ensureCoreWasm();
+  const optsBytes = textEncoder.encode(JSON.stringify(opts));
+  let res: { readonly out: Uint8Array } | undefined;
+  withAlloc(exp, pdfBytes, (pPtr, pLen) => {
+    withAlloc(exp, optsBytes, (oPtr, oLen) => {
+      exp.pdf_sign_finalize(pPtr, pLen, oPtr, oLen);
+      res = readResult(exp);
+    });
+  });
+  return res?.out ?? new Uint8Array(0);
 }

@@ -308,4 +308,17 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
       },
     },
   },
+  {
+    name: "pdf_verify_signatures",
+    description:
+      "Verify cryptographic PAdES-B-B / PAdES-B-T digital signatures, ByteRange integrity, and signer certificates.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+      },
+    },
+  },
 ];

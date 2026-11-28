@@ -17,3 +17,4 @@ cbc = { version = "0.1", features = ["alloc"] }
 sha2 = "0.10"
 md-5 = "0.10"
 unicode-normalization = "0.1"
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }

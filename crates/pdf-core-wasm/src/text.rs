@@ -278,6 +278,34 @@ fn collect_page_raw_spans(
     };
 
     let mut spans = Vec::new();
+    let mut xobj_forms: BTreeMap<String, (BTreeMap<String, FontMap>, Vec<u8>)> = BTreeMap::new();
+    if let Some(xobjs) = page_dict
+        .and_then(|pd| pd.get("Resources"))
+        .and_then(|o| model.resolve_dict(o))
+        .and_then(|r| r.get("XObject"))
+        .and_then(|o| model.resolve_dict(o))
+    {
+        for (name, xobj) in xobjs {
+            if let PdfObject::Stream { dict: xdict, data } = model.resolve(xobj) {
+                if xdict.get("Subtype").and_then(PdfObject::as_name) == Some("Form") {
+                    let xid = xobj.as_ref().unwrap_or((0, 0));
+                    if let Ok(decoded) = decode_stream_bounded(
+                        xdict,
+                        data,
+                        xid,
+                        &ctx.security,
+                        false,
+                        &model.limits,
+                        total_decompressed,
+                    ) {
+                        let sub_fonts = build_page_font_maps(ctx, xdict, total_decompressed)
+                            .unwrap_or_default();
+                        xobj_forms.insert(name.clone(), (sub_fonts, decoded));
+                    }
+                }
+            }
+        }
+    }
     for (cid, sdict, raw_stream) in &page.contents {
         let decoded = decode_stream_bounded(
             sdict,
@@ -288,7 +316,7 @@ fn collect_page_raw_spans(
             &model.limits,
             total_decompressed,
         )?;
-        parse_text_operators(&decoded, &font_maps, &mut spans);
+        parse_text_operators(&decoded, &font_maps, &xobj_forms, &mut spans, 0);
     }
     Ok(spans)
 }
@@ -296,8 +324,13 @@ fn collect_page_raw_spans(
 fn parse_text_operators(
     stream: &[u8],
     font_maps: &BTreeMap<String, FontMap>,
+    xobj_forms: &BTreeMap<String, (BTreeMap<String, FontMap>, Vec<u8>)>,
     out: &mut Vec<RawSpan>,
+    depth: usize,
 ) {
+    if depth > 8 {
+        return;
+    }
     let mut lex = Lexer::new(stream, 0);
     let mut operands: Vec<PdfObject> = Vec::new();
     let mut tx = 0.0f64;
@@ -433,8 +466,22 @@ fn parse_text_operators(
                     operands.clear();
                     continue;
                 }
+                "Do" => {
+                    if let Some(PdfObject::Name(xname)) = operands.last() {
+                        if let Some((sub_fonts, sub_stream)) = xobj_forms.get(xname) {
+                            let merged_fonts = if sub_fonts.is_empty() {
+                                font_maps
+                            } else {
+                                sub_fonts
+                            };
+                            parse_text_operators(sub_stream, merged_fonts, xobj_forms, out, depth + 1);
+                        }
+                    }
+                    operands.clear();
+                    continue;
+                }
                 "q" | "Q" | "cm" | "rg" | "RG" | "g" | "G" | "re" | "m" | "l" | "S" | "f"
-                | "W" | "n" | "Do" | "gs" => {
+                | "W" | "n" | "gs" => {
                     operands.clear();
                     continue;
                 }

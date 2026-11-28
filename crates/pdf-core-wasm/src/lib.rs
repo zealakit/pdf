@@ -1,6 +1,10 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
 pub mod decrypt;
+pub mod edits;
+pub mod fonts;
+pub mod forms;
+pub mod generate;
 pub mod inspect;
 pub mod manipulate;
 pub mod parser;
@@ -305,6 +309,50 @@ pub extern "C" fn pdf_delete_pages(handle_id: u32, opts_ptr: u32, opts_len: u32)
         Err(e) => return write_err(&e),
     };
     match store::with_handle(handle_id, |ctx| manipulate::delete_pages(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_get_fields(handle_id: u32) -> u32 {
+    match store::with_handle(handle_id, forms::get_form_fields) {
+        Ok(fields) => write_ok(Vec::new(), serde_json::to_vec(&fields).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_fill_form(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_required::<forms::FillFormOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| forms::fill_form(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_apply_edits(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_required::<edits::ApplyEditsOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| edits::apply_edits_and_export(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_generate(spec_ptr: u32, spec_len: u32) -> u32 {
+    let spec = match parse_opts_required::<generate::GeneratePdfInput>(spec_ptr, spec_len) {
+        Ok(s) => s,
+        Err(e) => return write_err(&e),
+    };
+    match generate::generate_pdf(&spec) {
         Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
         Err(e) => write_err(&e),
     }

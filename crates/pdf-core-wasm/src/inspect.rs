@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_common::cycle_guard::ObjGraphGuard;
 use pdf_common::error::PdfWasmError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::decrypt::PdfPermissions;
 use crate::parser::{
@@ -10,7 +10,7 @@ use crate::parser::{
 };
 use crate::store::PdfDocContext;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PdfRectPt {
     pub x: f64,

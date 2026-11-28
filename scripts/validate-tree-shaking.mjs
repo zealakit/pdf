@@ -30,10 +30,12 @@ const coreCode = coreOut.outputFiles[0]?.text ?? "";
 if (
   coreCode.includes("pdf_render_wasm") ||
   coreCode.includes("registerPdfRasterizerAdapter") ||
-  coreCode.includes("convertHtmlToPdf")
+  coreCode.includes("convertHtmlToPdf") ||
+  coreCode.includes("verifySignatureWithWebCrypto") ||
+  coreCode.includes("signPdfCryptographic")
 ) {
   console.error(
-    "validate-tree-shaking: root @zealakit/pdf pulled ./render or ./html symbols!",
+    "validate-tree-shaking: root @zealakit/pdf pulled ./render, ./html, or ./sign symbols!",
   );
   process.exit(1);
 }

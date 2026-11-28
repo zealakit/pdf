@@ -3,7 +3,9 @@
   "ceilingsGzBytes": {
     "packages/pdf/dist/index.js": 24576,
     "packages/pdf/dist/html/index.js": 14336,
-    "packages/pdf/wasm/pdf_core_wasm.wasm": 524288,
+    "packages/pdf/dist/diff/index.js": 12288,
+    "packages/pdf/dist/sign/index.js": 12288,
+    "packages/pdf/wasm/pdf_core_wasm.wasm": 589824,
     "packages/pdf/wasm/pdf_render_wasm.wasm": 1887436,
     "packages/pdf-vanilla/dist/view/index.js": 25600,
     "packages/pdf-react/dist/view/index.js": 25600,

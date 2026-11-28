@@ -27,6 +27,8 @@ export type RenderPageOptions = PdfCallOptions & {
   readonly background?: string | "transparent" | undefined;
   readonly renderAnnotations?: boolean | undefined;
   readonly clipRectPt?: PdfRectPt | undefined;
+  readonly hiddenLayerIds?: readonly string[] | undefined;
+  readonly visibleLayerIds?: readonly string[] | undefined;
   readonly priority?: "immediate" | "overscan" | "background" | undefined;
   readonly fontProvider?: FontLoader | undefined;
 };
@@ -203,6 +205,8 @@ export async function renderPage(
       background: options?.background,
       renderAnnotations: options?.renderAnnotations,
       clipRectPt: options?.clipRectPt,
+      hiddenLayerIds: options?.hiddenLayerIds,
+      visibleLayerIds: options?.visibleLayerIds,
     }),
   );
 

@@ -1,5 +1,8 @@
+use std::collections::BTreeSet;
+
 use pdf_common::error::PdfWasmError;
 use pdf_core_wasm::inspect::PdfRectPt;
+use pdf_core_wasm::ocg::resolve_hidden_oc_keys_for_page;
 use pdf_core_wasm::parser::{decode_stream_bounded, parse_pdf_document, Lexer, PdfBox, PdfObject};
 use pdf_core_wasm::ResolvedLimits;
 use serde::{Deserialize, Serialize};
@@ -19,6 +22,8 @@ pub struct RenderOpts {
     pub background: Option<String>,
     pub render_annotations: Option<bool>,
     pub clip_rect_pt: Option<PdfRectPt>,
+    pub hidden_layer_ids: Option<Vec<String>>,
+    pub visible_layer_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -117,6 +122,13 @@ pub fn render_pdf_page(
     let xform = Transform::from_translate(-target_rect.x as f32, -(target_rect.y + target_rect.height) as f32)
         .post_scale(px_scale as f32, -(px_scale as f32));
 
+    let hidden_oc_keys = resolve_hidden_oc_keys_for_page(
+        &doc,
+        page_index,
+        opts.hidden_layer_ids.as_deref(),
+        opts.visible_layer_ids.as_deref(),
+    );
+
     let mut total_decompressed = 0usize;
     for (cid, sdict, raw_stream) in &page.contents {
         let decoded = decode_stream_bounded(
@@ -128,7 +140,7 @@ pub fn render_pdf_page(
             &limits,
             &mut total_decompressed,
         )?;
-        paint_content_stream(&decoded, xform, &mut pixmap);
+        paint_content_stream(&decoded, xform, &hidden_oc_keys, &mut pixmap);
     }
 
     if opts.render_annotations.unwrap_or(true) {
@@ -181,17 +193,44 @@ pub fn render_pdf_page(
     ))
 }
 
-fn paint_content_stream(stream: &[u8], base_xform: Transform, pixmap: &mut Pixmap) {
+fn paint_content_stream(
+    stream: &[u8],
+    base_xform: Transform,
+    hidden_oc_keys: &BTreeSet<String>,
+    pixmap: &mut Pixmap,
+) {
     let mut lex = Lexer::new(stream, 0);
     let mut operands: Vec<PdfObject> = Vec::new();
     let mut pb = PathBuilder::new();
     let mut fill_color = Color::BLACK;
     let mut stroke_color = Color::BLACK;
     let mut line_width = 1.0f32;
+    let mut oc_hidden_stack: Vec<bool> = Vec::new();
 
     while let Some(obj) = lex.parse_object(0) {
         if let PdfObject::Name(ref op) = obj {
+            let is_hidden = oc_hidden_stack.iter().any(|&h| h);
             match op.as_str() {
+                "BDC" if operands.len() >= 2 => {
+                    let hidden = matches!(
+                        (&operands[operands.len() - 2], &operands[operands.len() - 1]),
+                        (PdfObject::Name(tag), PdfObject::Name(key))
+                            if tag == "OC" && hidden_oc_keys.contains(key)
+                    );
+                    oc_hidden_stack.push(hidden);
+                    operands.clear();
+                    continue;
+                }
+                "BMC" => {
+                    oc_hidden_stack.push(false);
+                    operands.clear();
+                    continue;
+                }
+                "EMC" => {
+                    oc_hidden_stack.pop();
+                    operands.clear();
+                    continue;
+                }
                 "rg" if operands.len() >= 3 => {
                     let r = operands[operands.len() - 3].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
                     let g = operands[operands.len() - 2].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
@@ -243,48 +282,54 @@ fn paint_content_stream(stream: &[u8], base_xform: Transform, pixmap: &mut Pixma
                         pb.close();
                     }
                     if let Some(path) = core::mem::take(&mut pb).finish() {
-                        let mut paint = Paint::default();
-                        paint.set_color(stroke_color);
-                        let stroke = Stroke {
-                            width: line_width.max(0.5),
-                            ..Default::default()
-                        };
-                        pixmap.stroke_path(&path, &paint, &stroke, base_xform, None);
+                        if !is_hidden {
+                            let mut paint = Paint::default();
+                            paint.set_color(stroke_color);
+                            let stroke = Stroke {
+                                width: line_width.max(0.5),
+                                ..Default::default()
+                            };
+                            pixmap.stroke_path(&path, &paint, &stroke, base_xform, None);
+                        }
                     }
                     operands.clear();
                     continue;
                 }
                 "f" | "F" | "f*" => {
                     if let Some(path) = core::mem::take(&mut pb).finish() {
-                        let mut paint = Paint::default();
-                        paint.set_color(fill_color);
-                        let rule = if op == "f*" {
-                            FillRule::EvenOdd
-                        } else {
-                            FillRule::Winding
-                        };
-                        pixmap.fill_path(&path, &paint, rule, base_xform, None);
+                        if !is_hidden {
+                            let mut paint = Paint::default();
+                            paint.set_color(fill_color);
+                            let rule = if op == "f*" {
+                                FillRule::EvenOdd
+                            } else {
+                                FillRule::Winding
+                            };
+                            pixmap.fill_path(&path, &paint, rule, base_xform, None);
+                        }
                     }
                     operands.clear();
                     continue;
                 }
                 "B" | "B*" => {
                     if let Some(path) = core::mem::take(&mut pb).finish() {
-                        let mut fpaint = Paint::default();
-                        fpaint.set_color(fill_color);
-                        pixmap.fill_path(&path, &fpaint, FillRule::Winding, base_xform, None);
-                        let mut spaint = Paint::default();
-                        spaint.set_color(stroke_color);
-                        pixmap.stroke_path(
-                            &path,
-                            &spaint,
-                            &Stroke {
-                                width: line_width.max(0.5),
-                                ..Default::default()
-                            },
-                            base_xform,
-                            None,
-                        );
+                        if !is_hidden {
+                            let mut fpaint = Paint::default();
+                            fpaint.set_color(fill_color);
+                            pixmap.fill_path(&path, &fpaint, FillRule::Winding, base_xform, None);
+                            let mut spaint = Paint::default();
+                            spaint.set_color(stroke_color);
+                            pixmap.stroke_path(
+                                &path,
+                                &spaint,
+                                &Stroke {
+                                    width: line_width.max(0.5),
+                                    ..Default::default()
+                                },
+                                base_xform,
+                                None,
+                            );
+                        }
                     }
                     operands.clear();
                     continue;

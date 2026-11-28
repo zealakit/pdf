@@ -1,5 +1,6 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+pub mod archival;
 pub mod cms;
 pub mod decrypt;
 pub mod diff;
@@ -11,6 +12,8 @@ pub mod html;
 pub mod incremental;
 pub mod inspect;
 pub mod manipulate;
+pub mod ocg;
+pub mod ocr;
 pub mod optimize;
 pub mod pagination;
 pub mod parser;
@@ -466,6 +469,57 @@ pub extern "C" fn pdf_sign_finalize(
 pub extern "C" fn pdf_verify_signatures_inspect(handle_id: u32) -> u32 {
     match store::with_handle(handle_id, |ctx| Ok(cms::extract_signatures_for_verify(ctx))) {
         Ok(items) => write_ok(Vec::new(), serde_json::to_vec(&items).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_embed_ocr(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_required::<ocr::EmbedOcrOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| ocr::embed_ocr_text_layer(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_get_layers(handle_id: u32) -> u32 {
+    match store::with_handle(handle_id, |ctx| Ok(ocg::get_layers(ctx))) {
+        Ok(layers) => write_ok(Vec::new(), serde_json::to_vec(&layers).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_validate_archival(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    #[derive(Default, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ArchivalOpts {
+        profile: Option<String>,
+    }
+    let opts = match parse_opts_json::<ArchivalOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| {
+        Ok(archival::validate_pdf_archival(ctx, opts.profile.as_deref()))
+    }) {
+        Ok(report) => write_ok(Vec::new(), serde_json::to_vec(&report).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_convert_pdf_a(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<archival::ConvertPdfAOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| archival::convert_to_pdf_a(ctx, &opts)) {
+        Ok((bytes, report)) => write_ok(bytes, serde_json::to_vec(&report).unwrap_or_default()),
         Err(e) => write_err(&e),
     }
 }

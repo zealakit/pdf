@@ -2,6 +2,8 @@ import {
   PdfError,
   type AcroFormField,
   type ApplyEditsOptions,
+  type ConvertPdfAOptions,
+  type EmbedOcrOptions,
   type ExtractTablesOptions,
   type ExtractTextOptions,
   type FillFormOptions,
@@ -13,10 +15,13 @@ import {
   type OptimizePdfResult,
   type PageRangeSpec,
   type PdfAnnotationRecord,
+  type PdfArchivalProfile,
+  type PdfArchivalReport,
   type PdfCallOptions,
   type PdfDocumentHandle,
   type PdfInput,
   type PdfInspection,
+  type PdfLayerInfo,
   type PdfOpenOptions,
   type PdfOutlineNode,
   type PdfPageImageInfo,
@@ -284,6 +289,70 @@ function createDocumentHandle(
         downsampledImages: res.meta.downsampledImages,
         prunedObjects: res.meta.prunedObjects,
       };
+    },
+    async getLayers(
+      options?: PdfCallOptions,
+    ): Promise<readonly PdfLayerInfo[]> {
+      ensureActive();
+      return schedulePdfOp<readonly PdfLayerInfo[]>(
+        "getLayers",
+        { handleId },
+        2,
+        options?.signal,
+      );
+    },
+    async embedOcrTextLayer(options: EmbedOcrOptions): Promise<Uint8Array> {
+      ensureActive();
+      return schedulePdfOp<Uint8Array>(
+        "embedOcr",
+        {
+          handleId,
+          options: {
+            pages: options.pages,
+            overwriteExisting: options.overwriteExisting,
+            preserveSignatures: options.preserveSignatures,
+            fontFamily: options.fontFamily,
+          },
+        },
+        2,
+        options.signal,
+      );
+    },
+    async validateArchival(
+      options?: PdfCallOptions & {
+        readonly profile?: PdfArchivalProfile | undefined;
+      },
+    ): Promise<PdfArchivalReport> {
+      ensureActive();
+      return schedulePdfOp<PdfArchivalReport>(
+        "validateArchival",
+        { handleId, options: { profile: options?.profile } },
+        2,
+        options?.signal,
+      );
+    },
+    async convertToPdfA(options?: ConvertPdfAOptions): Promise<{
+      readonly pdfBytes: Uint8Array;
+      readonly report: PdfArchivalReport;
+    }> {
+      ensureActive();
+      const res = await schedulePdfOp<{
+        readonly bytes: Uint8Array;
+        readonly meta: PdfArchivalReport;
+      }>(
+        "convertToPdfA",
+        {
+          handleId,
+          options: {
+            profile: options?.profile,
+            srgbProfile: options?.srgbProfile,
+            stripDisallowedActions: options?.stripDisallowedActions,
+          },
+        },
+        2,
+        options?.signal,
+      );
+      return { pdfBytes: res.bytes, report: res.meta };
     },
     async applyEditsAndExport(options: ApplyEditsOptions): Promise<Uint8Array> {
       ensureActive();
@@ -584,6 +653,39 @@ export async function optimizePdf(
   options?: PdfOpenOptions & OptimizePdfOptions,
 ): Promise<OptimizePdfResult> {
   return withTempDoc(input, options, (doc) => doc.optimizePdf(options));
+}
+
+export async function getLayers(
+  input: PdfInput,
+  options?: PdfOpenOptions,
+): Promise<readonly PdfLayerInfo[]> {
+  return withTempDoc(input, options, (doc) => doc.getLayers(options));
+}
+
+export async function embedOcrTextLayer(
+  input: PdfInput,
+  options: PdfOpenOptions & EmbedOcrOptions,
+): Promise<Uint8Array> {
+  return withTempDoc(input, options, (doc) => doc.embedOcrTextLayer(options));
+}
+
+export async function validatePdfArchival(
+  input: PdfInput,
+  options?: PdfOpenOptions & {
+    readonly profile?: PdfArchivalProfile | undefined;
+  },
+): Promise<PdfArchivalReport> {
+  return withTempDoc(input, options, (doc) => doc.validateArchival(options));
+}
+
+export async function convertToPdfA(
+  input: PdfInput,
+  options?: ConvertPdfAOptions,
+): Promise<{
+  readonly pdfBytes: Uint8Array;
+  readonly report: PdfArchivalReport;
+}> {
+  return withTempDoc(input, options, (doc) => doc.convertToPdfA(options));
 }
 
 export async function generatePdf(

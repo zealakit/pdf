@@ -662,6 +662,60 @@ export type OptimizePdfResult = {
   readonly prunedObjects: number;
 };
 
+export type PdfOcrWordBox = {
+  readonly text: string;
+  readonly rectPt: PdfRectPt;
+  readonly confidence?: number | undefined;
+};
+
+export type PdfOcrPageOverlay = {
+  readonly pageIndex: number;
+  readonly words: readonly PdfOcrWordBox[];
+  readonly sourceImageWidthPx?: number | undefined;
+  readonly sourceImageHeightPx?: number | undefined;
+};
+
+export type EmbedOcrOptions = PdfCallOptions & {
+  readonly password?: string | undefined;
+  readonly pages: readonly PdfOcrPageOverlay[];
+  readonly overwriteExisting?: boolean | undefined;
+  readonly preserveSignatures?: boolean | undefined;
+  readonly fontFamily?: string | undefined;
+};
+
+export type PdfLayerInfo = {
+  readonly id: string;
+  readonly name: string;
+  readonly visible: boolean;
+  readonly intent: string;
+  readonly pageIndices: readonly number[];
+  readonly locked: boolean;
+};
+
+export type PdfArchivalProfile = "PDF/A-2b";
+
+export type PdfArchivalViolation = {
+  readonly code: string;
+  readonly severity: "error" | "warning";
+  readonly message: string;
+  readonly pageIndex?: number | null | undefined;
+  readonly objectRef?: string | null | undefined;
+  readonly autoFixable: boolean;
+};
+
+export type PdfArchivalReport = {
+  readonly profile: PdfArchivalProfile;
+  readonly compliant: boolean;
+  readonly violations: readonly PdfArchivalViolation[];
+};
+
+export type ConvertPdfAOptions = PdfCallOptions & {
+  readonly password?: string | undefined;
+  readonly profile?: PdfArchivalProfile | undefined;
+  readonly srgbProfile?: boolean | undefined;
+  readonly stripDisallowedActions?: boolean | undefined;
+};
+
 export type PdfDocumentHandle = {
   readonly id: string;
   readonly pageCount: number;
@@ -681,6 +735,17 @@ export type PdfDocumentHandle = {
       readonly pages?: readonly number[] | undefined;
     },
   ): Promise<readonly PdfPageImageInfo[]>;
+  getLayers(options?: PdfCallOptions): Promise<readonly PdfLayerInfo[]>;
+  embedOcrTextLayer(options: EmbedOcrOptions): Promise<Uint8Array>;
+  validateArchival(
+    options?: PdfCallOptions & {
+      readonly profile?: PdfArchivalProfile | undefined;
+    },
+  ): Promise<PdfArchivalReport>;
+  convertToPdfA(options?: ConvertPdfAOptions): Promise<{
+    readonly pdfBytes: Uint8Array;
+    readonly report: PdfArchivalReport;
+  }>;
   fillForm(options: FillFormOptions): Promise<Uint8Array>;
   applyEditsAndExport(options: ApplyEditsOptions): Promise<Uint8Array>;
   optimizePdf(options?: OptimizePdfOptions): Promise<OptimizePdfResult>;

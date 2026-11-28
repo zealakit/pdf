@@ -170,6 +170,26 @@ export async function dispatchWorkerOp(
         "pdf_verify_signatures_inspect",
         p["handleId"] as number,
       );
+    case "embedOcr":
+      return callCoreHandleOptsBytes(
+        "pdf_embed_ocr",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
+    case "getLayers":
+      return callCoreHandleJson("pdf_get_layers", p["handleId"] as number);
+    case "validateArchival":
+      return callCoreHandleOptsJson(
+        "pdf_validate_archival",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
+    case "convertToPdfA":
+      return callCoreHandleOptsBytesAndMeta(
+        "pdf_convert_pdf_a",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
     default:
       throw new PdfError(
         "PDF1006_INVALID_TOOL_ARGS",

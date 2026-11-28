@@ -321,4 +321,34 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
       },
     },
   },
+  {
+    name: "pdf_embed_ocr",
+    description:
+      "Embed an invisible searchable OCR text layer (3 Tr) onto scanned PDF pages using calibrated word bounding boxes.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef", "pages"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        pages: { type: "array", minLength: 1 },
+        overwriteExisting: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "pdf_validate_archival",
+    description:
+      "Validate PDF/A-2b archival compliance and optionally convert/normalize into a compliant PDF/A-2b document.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        profile: { type: "string", enum: ["PDF/A-2b"] },
+        convert: { type: "boolean" },
+      },
+    },
+  },
 ];

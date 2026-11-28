@@ -1,4 +1,6 @@
 import {
+  convertToPdfA,
+  embedOcrTextLayer,
   extractOutline,
   extractTables,
   extractText,
@@ -11,6 +13,7 @@ import {
   optimizePdf,
   searchText,
   splitPdf,
+  validatePdfArchival,
 } from "../api.js";
 import {
   PdfError,
@@ -642,6 +645,51 @@ export function createPdfToolExecutor(
             data: report,
           };
         }
+        case "pdf_embed_ocr": {
+          const fileRef = String(args["fileRef"] ?? "");
+          const bytes = await host.getBytes(fileRef);
+          const outBytes = await embedOcrTextLayer(bytes, {
+            pages: args["pages"] as Parameters<
+              typeof embedOcrTextLayer
+            >[1]["pages"],
+            overwriteExisting:
+              typeof args["overwriteExisting"] === "boolean"
+                ? args["overwriteExisting"]
+                : undefined,
+            limits,
+          });
+          const outputRef = await host.putBytes(outBytes, "application/pdf");
+          return {
+            ok: true,
+            data: {
+              outputRef,
+              byteLength: outBytes.byteLength,
+            },
+          };
+        }
+        case "pdf_validate_archival": {
+          const fileRef = String(args["fileRef"] ?? "");
+          const bytes = await host.getBytes(fileRef);
+          if (args["convert"] === true) {
+            const converted = await convertToPdfA(bytes, { limits });
+            const outputRef = await host.putBytes(
+              converted.pdfBytes,
+              "application/pdf",
+            );
+            return {
+              ok: true,
+              data: {
+                outputRef,
+                report: converted.report,
+              },
+            };
+          }
+          const report = await validatePdfArchival(bytes, { limits });
+          return {
+            ok: true,
+            data: report,
+          };
+        }
         default:
           throw new PdfError(
             "PDF1006_INVALID_TOOL_ARGS",
@@ -709,12 +757,37 @@ export function toAnthropicTools(
   }));
 }
 
+const READ_ONLY_TOOLS = new Set([
+  "pdf_inspect",
+  "pdf_extract_outline",
+  "pdf_extract_text",
+  "pdf_search",
+  "pdf_extract_tables",
+  "pdf_get_fields",
+  "pdf_get_annotations",
+  "pdf_render_pages",
+  "pdf_diff",
+  "pdf_verify_signatures",
+  "pdf_validate_archival",
+]);
+
 export function toMcpTools(
   defs: readonly PdfToolDefinition[] = PDF_TOOL_DEFINITIONS,
 ) {
-  return defs.map((t) => ({
-    name: t.name,
-    description: t.description,
-    inputSchema: t.inputSchema,
-  }));
+  return defs.map((t) => {
+    const readOnlyHint = READ_ONLY_TOOLS.has(t.name);
+    return {
+      name: t.name,
+      description: t.description,
+      inputSchema: t.inputSchema,
+      annotations: {
+        readOnlyHint,
+        destructiveHint:
+          !readOnlyHint &&
+          t.name !== "pdf_generate" &&
+          t.name !== "pdf_convert_html",
+        idempotentHint: readOnlyHint,
+      },
+    };
+  });
 }

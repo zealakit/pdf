@@ -112,6 +112,22 @@ type WasmExports = {
     optsLen: number,
   ) => number;
   readonly pdf_verify_signatures_inspect: (handleId: number) => number;
+  readonly pdf_embed_ocr: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_get_layers: (handleId: number) => number;
+  readonly pdf_validate_archival: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_convert_pdf_a: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
 };
 
 let coreExports: WasmExports | null = null;
@@ -308,7 +324,8 @@ export async function callCoreHandleJson<T>(
     | "pdf_inspect"
     | "pdf_extract_outline"
     | "pdf_get_fields"
-    | "pdf_verify_signatures_inspect",
+    | "pdf_verify_signatures_inspect"
+    | "pdf_get_layers",
   handleId: number,
 ): Promise<T> {
   const exp = await ensureCoreWasm();
@@ -323,7 +340,8 @@ export async function callCoreHandleOptsJson<T>(
     | "pdf_search"
     | "pdf_extract_tables"
     | "pdf_get_annotations"
-    | "pdf_get_page_images",
+    | "pdf_get_page_images"
+    | "pdf_validate_archival",
   handleId: number,
   opts: unknown,
 ): Promise<T> {
@@ -345,7 +363,8 @@ export async function callCoreHandleOptsBytes(
     | "pdf_insert_blank"
     | "pdf_delete_pages"
     | "pdf_fill_form"
-    | "pdf_apply_edits",
+    | "pdf_apply_edits"
+    | "pdf_embed_ocr",
   handleId: number,
   opts: unknown,
 ): Promise<Uint8Array> {
@@ -429,7 +448,7 @@ export async function callCoreTwoHandlesOptsJson<T>(
 }
 
 export async function callCoreHandleOptsBytesAndMeta<T>(
-  fnName: "pdf_optimize_pdf" | "pdf_sign_prepare",
+  fnName: "pdf_optimize_pdf" | "pdf_sign_prepare" | "pdf_convert_pdf_a",
   handleId: number,
   opts: unknown,
 ): Promise<{ readonly bytes: Uint8Array; readonly meta: T }> {

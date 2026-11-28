@@ -37,6 +37,11 @@
       "import": "./dist/diff.js",
       "default": "./dist/diff.js"
     },
+    "./layers": {
+      "types": "./dist/layers.d.ts",
+      "import": "./dist/layers.js",
+      "default": "./dist/layers.js"
+    },
     "./package.json": "./package.json"
   },
   "dependencies": {},

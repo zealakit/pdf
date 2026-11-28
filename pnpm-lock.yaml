@@ -191,6 +191,18 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  examples/browser-viewer:
+    dependencies:
+      '@zealakit/pdf-vanilla':
+        specifier: workspace:*
+        version: link:../../packages/pdf-vanilla
+
+  examples/node-ai-rag:
+    dependencies:
+      '@zealakit/pdf':
+        specifier: workspace:*
+        version: link:../../packages/pdf
+
   packages/conformance: {}
 
   packages/pdf: {}

@@ -278,6 +278,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tiny-skia",
+ "ttf-parser",
+ "zune-jpeg",
 ]
 
 [[package]]

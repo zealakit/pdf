@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@zealakit/pdf": "workspace:*",
     "@zealakit/pdf-svelte": "workspace:*",
     "svelte": "^5.19.0"
   },

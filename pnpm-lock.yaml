@@ -227,6 +227,9 @@ importers:
 
   examples/react:
     dependencies:
+      '@zealakit/pdf':
+        specifier: workspace:*
+        version: link:../../packages/pdf
       '@zealakit/pdf-react':
         specifier: workspace:*
         version: link:../../packages/pdf-react
@@ -252,6 +255,9 @@ importers:
 
   examples/svelte:
     dependencies:
+      '@zealakit/pdf':
+        specifier: workspace:*
+        version: link:../../packages/pdf
       '@zealakit/pdf-svelte':
         specifier: workspace:*
         version: link:../../packages/pdf-svelte
@@ -284,6 +290,9 @@ importers:
 
   examples/vue:
     dependencies:
+      '@zealakit/pdf':
+        specifier: workspace:*
+        version: link:../../packages/pdf
       '@zealakit/pdf-vue':
         specifier: workspace:*
         version: link:../../packages/pdf-vue

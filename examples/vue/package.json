@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@zealakit/pdf": "workspace:*",
     "@zealakit/pdf-vue": "workspace:*",
     "vue": "^3.5.13"
   },

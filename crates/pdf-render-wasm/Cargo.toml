@@ -19,3 +19,5 @@ tiny-skia = { version = "0.11", default-features = false, features = [
 png = { version = "0.17" }
 jpeg-encoder = { version = "0.6", default-features = false }
 image-webp = { version = "0.2" }
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+zune-jpeg = { version = "0.4", default-features = false }

@@ -1,12 +1,21 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_common::error::PdfWasmError;
+use pdf_core_wasm::fonts::EMBEDDED_FONT_BYTES;
 use pdf_core_wasm::inspect::PdfRectPt;
 use pdf_core_wasm::ocg::resolve_hidden_oc_keys_for_page;
-use pdf_core_wasm::parser::{decode_stream_bounded, parse_pdf_document, Lexer, PdfBox, PdfObject};
+use pdf_core_wasm::parser::{
+    decode_pdf_text_string, decode_stream_bounded, Lexer, PdfBox, PdfDict, PdfDocumentModel,
+    PdfObject,
+};
 use pdf_core_wasm::ResolvedLimits;
 use serde::{Deserialize, Serialize};
-use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{
+    Color, FillRule, FilterQuality, IntSize, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke,
+    Transform,
+};
+use ttf_parser::{Face, OutlineBuilder};
+use zune_jpeg::JpegDecoder;
 
 use crate::encode::{check_canvas_area, encode_rgba_output};
 
@@ -36,6 +45,164 @@ pub struct RenderMeta {
     pub mime_type: &'static str,
 }
 
+#[derive(Default, Clone)]
+struct FontCMap {
+    to_unicode: BTreeMap<u32, String>,
+    is_two_byte: bool,
+}
+
+impl FontCMap {
+    fn decode_bytes(&self, bytes: &[u8]) -> String {
+        if self.to_unicode.is_empty() {
+            return decode_pdf_text_string(bytes);
+        }
+        let mut out = String::new();
+        if self.is_two_byte && bytes.len() >= 2 {
+            for pair in bytes.as_chunks::<2>().0 {
+                let code = u32::from(u16::from_be_bytes([pair[0], pair[1]]));
+                if let Some(mapped) = self.to_unicode.get(&code) {
+                    out.push_str(mapped);
+                } else if let Some(ch) = char::from_u32(code) {
+                    out.push(ch);
+                }
+            }
+            return out;
+        }
+        for &b in bytes {
+            let code = u32::from(b);
+            if let Some(mapped) = self.to_unicode.get(&code) {
+                out.push_str(mapped);
+            } else {
+                out.push(char::from(b));
+            }
+        }
+        out
+    }
+}
+
+fn parse_hex_u32(tok: &str) -> Option<u32> {
+    let clean = tok.trim().trim_start_matches('<').trim_end_matches('>');
+    u32::from_str_radix(clean, 16).ok()
+}
+
+fn parse_hex_utf16(tok: &str) -> Option<String> {
+    let clean = tok.trim().trim_start_matches('<').trim_end_matches('>');
+    if clean.len() < 2 || !clean.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(clean.len() / 2);
+    let chars: Vec<char> = clean.chars().collect();
+    for pair in chars.as_chunks::<2>().0 {
+        let s: String = pair.iter().collect();
+        bytes.push(u8::from_str_radix(&s, 16).ok()?);
+    }
+    if bytes.len() >= 2 && bytes.len().is_multiple_of(2) {
+        let mut units = Vec::with_capacity(bytes.len() / 2);
+        for pair in bytes.as_chunks::<2>().0 {
+            units.push(u16::from_be_bytes([pair[0], pair[1]]));
+        }
+        Some(String::from_utf16_lossy(&units))
+    } else {
+        Some(decode_pdf_text_string(&bytes))
+    }
+}
+
+fn parse_tounicode_cmap(cmap: &[u8]) -> FontCMap {
+    let text = String::from_utf8_lossy(cmap);
+    let mut map = BTreeMap::new();
+    let mut is_two_byte = false;
+    let lines: Vec<&str> = text.lines().collect();
+    let mut i = 0usize;
+    while i < lines.len() {
+        let line = lines[i].trim();
+        if line.ends_with("beginbfchar") {
+            i += 1;
+            while i < lines.len() && !lines[i].trim().starts_with("endbfchar") {
+                let parts: Vec<&str> = lines[i].split_whitespace().collect();
+                if parts.len() >= 2 {
+                    if let (Some(src), Some(dst)) =
+                        (parse_hex_u32(parts[0]), parse_hex_utf16(parts[1]))
+                    {
+                        if parts[0].trim_matches(|c| c == '<' || c == '>').len() > 2 {
+                            is_two_byte = true;
+                        }
+                        map.insert(src, dst);
+                    }
+                }
+                i += 1;
+            }
+        } else if line.ends_with("beginbfrange") {
+            i += 1;
+            while i < lines.len() && !lines[i].trim().starts_with("endbfrange") {
+                let parts: Vec<&str> = lines[i].split_whitespace().collect();
+                if parts.len() >= 3 {
+                    if let (Some(start), Some(end), Some(dst)) = (
+                        parse_hex_u32(parts[0]),
+                        parse_hex_u32(parts[1]),
+                        parse_hex_utf16(parts[2]),
+                    ) {
+                        if parts[0].trim_matches(|c| c == '<' || c == '>').len() > 2 {
+                            is_two_byte = true;
+                        }
+                        if let Some(first_ch) = dst.chars().next() {
+                            for offset in 0..=(end.saturating_sub(start)).min(512) {
+                                if let Some(ch) = char::from_u32((first_ch as u32) + offset) {
+                                    map.insert(start + offset, ch.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    FontCMap {
+        to_unicode: map,
+        is_two_byte,
+    }
+}
+
+enum XObjResource {
+    Form {
+        fonts: BTreeMap<String, FontCMap>,
+        xobjs: BTreeMap<String, XObjResource>,
+        stream: Vec<u8>,
+    },
+    Image {
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    },
+}
+
+struct SkiaOutline<'a> {
+    pb: &'a mut PathBuilder,
+}
+
+impl OutlineBuilder for SkiaOutline<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.pb.move_to(x, y);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.pb.line_to(x, y);
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.pb.quad_to(x1, y1, x, y);
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.pb.cubic_to(x1, y1, x2, y2, x, y);
+    }
+
+    fn close(&mut self) {
+        self.pb.close();
+    }
+}
+
 fn intersect_boxes(a: PdfBox, b: PdfBox) -> PdfBox {
     let x0 = a.x.max(b.x);
     let y0 = a.y.max(b.y);
@@ -62,13 +229,212 @@ fn parse_bg_color(bg: Option<&str>) -> Color {
     }
 }
 
+fn collect_font_cmaps(
+    doc: &PdfDocumentModel,
+    sec: &pdf_core_wasm::decrypt::SecurityContext,
+    res_dict: &PdfDict,
+    limits: &ResolvedLimits,
+    total_decompressed: &mut usize,
+) -> BTreeMap<String, FontCMap> {
+    let mut maps = BTreeMap::new();
+    let Some(fonts) = res_dict.get("Font").and_then(|o| doc.resolve_dict(o)) else {
+        return maps;
+    };
+    for (name, fobj) in fonts {
+        if let Some(fdict) = doc.resolve_dict(fobj) {
+            if let Some(tu_obj) = fdict.get("ToUnicode") {
+                if let PdfObject::Stream { dict: sdict, data } = doc.resolve(tu_obj) {
+                    let cid = tu_obj.as_ref().unwrap_or((0, 0));
+                    if let Ok(decoded) = decode_stream_bounded(
+                        sdict,
+                        data,
+                        cid,
+                        sec,
+                        false,
+                        limits,
+                        total_decompressed,
+                    ) {
+                        maps.insert(name.clone(), parse_tounicode_cmap(&decoded));
+                        continue;
+                    }
+                }
+            }
+            if fdict.get("Encoding").and_then(PdfObject::as_name) == Some("Identity-H") {
+                maps.insert(
+                    name.clone(),
+                    FontCMap {
+                        to_unicode: BTreeMap::new(),
+                        is_two_byte: true,
+                    },
+                );
+            }
+        }
+    }
+    maps
+}
+
+fn decode_image_xobject(
+    _doc: &PdfDocumentModel,
+    sec: &pdf_core_wasm::decrypt::SecurityContext,
+    dict: &PdfDict,
+    raw_data: &[u8],
+    obj_id: (u32, u16),
+    limits: &ResolvedLimits,
+    total_decompressed: &mut usize,
+) -> Option<XObjResource> {
+    let w = dict.get("Width").and_then(PdfObject::as_i64)? as u32;
+    let h = dict.get("Height").and_then(PdfObject::as_i64)? as u32;
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 16_777_216 {
+        return None;
+    }
+    let filter_name = dict.get("Filter").and_then(PdfObject::as_name).or_else(|| {
+        dict.get("Filter")
+            .and_then(PdfObject::as_array)
+            .and_then(|arr| arr.last())
+            .and_then(PdfObject::as_name)
+    });
+
+    if filter_name == Some("DCTDecode") {
+        let mut decoder = JpegDecoder::new(raw_data);
+        if let Ok(pixels) = decoder.decode() {
+            if let Some(info) = decoder.info() {
+                let iw = u32::from(info.width);
+                let ih = u32::from(info.height);
+                let comps = pixels.len() / ((iw * ih).max(1) as usize);
+                let mut rgba = vec![255u8; (iw * ih * 4) as usize];
+                for i in 0..(iw * ih) as usize {
+                    let dst = i * 4;
+                    if comps >= 3 {
+                        rgba[dst] = pixels[i * comps];
+                        rgba[dst + 1] = pixels[i * comps + 1];
+                        rgba[dst + 2] = pixels[i * comps + 2];
+                    } else if comps == 1 {
+                        let v = pixels[i];
+                        rgba[dst] = v;
+                        rgba[dst + 1] = v;
+                        rgba[dst + 2] = v;
+                    }
+                }
+                return Some(XObjResource::Image {
+                    width: iw,
+                    height: ih,
+                    rgba,
+                });
+            }
+        }
+        return None;
+    }
+
+    let decoded = decode_stream_bounded(dict, raw_data, obj_id, sec, false, limits, total_decompressed).ok()?;
+    let px_count = (w * h) as usize;
+    let cs = dict.get("ColorSpace").and_then(PdfObject::as_name);
+    let mut rgba = vec![255u8; px_count * 4];
+    if cs == Some("DeviceGray") || decoded.len() == px_count {
+        for i in 0..px_count.min(decoded.len()) {
+            let v = decoded[i];
+            rgba[i * 4] = v;
+            rgba[i * 4 + 1] = v;
+            rgba[i * 4 + 2] = v;
+        }
+    } else if decoded.len() >= px_count * 3 {
+        for i in 0..px_count {
+            rgba[i * 4] = decoded[i * 3];
+            rgba[i * 4 + 1] = decoded[i * 3 + 1];
+            rgba[i * 4 + 2] = decoded[i * 3 + 2];
+        }
+    } else if decoded.len() >= px_count * 4 {
+        rgba.copy_from_slice(&decoded[..px_count * 4]);
+    } else {
+        return None;
+    }
+    Some(XObjResource::Image {
+        width: w,
+        height: h,
+        rgba,
+    })
+}
+
+fn collect_xobjects(
+    doc: &PdfDocumentModel,
+    sec: &pdf_core_wasm::decrypt::SecurityContext,
+    res_dict: &PdfDict,
+    limits: &ResolvedLimits,
+    total_decompressed: &mut usize,
+    depth: usize,
+) -> BTreeMap<String, XObjResource> {
+    let mut out = BTreeMap::new();
+    if depth >= 4 {
+        return out;
+    }
+    let Some(xobjs) = res_dict.get("XObject").and_then(|o| doc.resolve_dict(o)) else {
+        return out;
+    };
+    for (name, xobj) in xobjs {
+        if let PdfObject::Stream { dict: xdict, data } = doc.resolve(xobj) {
+            let xid = xobj.as_ref().unwrap_or((0, 0));
+            match xdict.get("Subtype").and_then(PdfObject::as_name) {
+                Some("Form") => {
+                    if let Ok(decoded) = decode_stream_bounded(
+                        xdict,
+                        data,
+                        xid,
+                        sec,
+                        false,
+                        limits,
+                        total_decompressed,
+                    ) {
+                        let sub_res = xdict
+                            .get("Resources")
+                            .and_then(|o| doc.resolve_dict(o));
+                        let sub_res_ref = sub_res.as_ref().unwrap_or(&xdict);
+                        let fonts =
+                            collect_font_cmaps(doc, sec, sub_res_ref, limits, total_decompressed);
+                        let sub_xobjs = collect_xobjects(
+                            doc,
+                            sec,
+                            sub_res_ref,
+                            limits,
+                            total_decompressed,
+                            depth + 1,
+                        );
+                        out.insert(
+                            name.clone(),
+                            XObjResource::Form {
+                                fonts,
+                                xobjs: sub_xobjs,
+                                stream: decoded,
+                            },
+                        );
+                    }
+                }
+                Some("Image") => {
+                    if let Some(img) = decode_image_xobject(
+                        doc,
+                        sec,
+                        xdict,
+                        data,
+                        xid,
+                        limits,
+                        total_decompressed,
+                    ) {
+                        out.insert(name.clone(), img);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 pub fn render_pdf_page(
     pdf_bytes: &[u8],
     page_index: usize,
     opts: &RenderOpts,
 ) -> Result<(Vec<u8>, RenderMeta), PdfWasmError> {
     let limits = ResolvedLimits::default();
-    let (doc, sec) = parse_pdf_document(pdf_bytes, opts.password.as_deref(), &limits)?;
+    let (doc, sec) =
+        pdf_core_wasm::parser::parse_pdf_document(pdf_bytes, opts.password.as_deref(), &limits)?;
     if page_index >= doc.pages.len() {
         return Err(PdfWasmError::page_out_of_range(page_index, doc.pages.len()));
     }
@@ -119,8 +485,11 @@ pub fn render_pdf_page(
     pixmap.fill(parse_bg_color(opts.background.as_deref()));
 
     // Transform PDF user space (origin bottom-left) -> top-left pixel space
-    let xform = Transform::from_translate(-target_rect.x as f32, -(target_rect.y + target_rect.height) as f32)
-        .post_scale(px_scale as f32, -(px_scale as f32));
+    let xform = Transform::from_translate(
+        -target_rect.x as f32,
+        -(target_rect.y + target_rect.height) as f32,
+    )
+    .post_scale(px_scale as f32, -(px_scale as f32));
 
     let hidden_oc_keys = resolve_hidden_oc_keys_for_page(
         &doc,
@@ -130,6 +499,21 @@ pub fn render_pdf_page(
     );
 
     let mut total_decompressed = 0usize;
+    let page_dict = doc.get_obj(page.obj_id).and_then(|o| doc.resolve_dict(o));
+    let res_dict = page_dict
+        .as_ref()
+        .and_then(|pd| pd.get("Resources"))
+        .and_then(|o| doc.resolve_dict(o));
+    let font_cmaps = res_dict
+        .as_ref()
+        .map(|rd| collect_font_cmaps(&doc, &sec, rd, &limits, &mut total_decompressed))
+        .unwrap_or_default();
+    let xobjs = res_dict
+        .as_ref()
+        .map(|rd| collect_xobjects(&doc, &sec, rd, &limits, &mut total_decompressed, 0))
+        .unwrap_or_default();
+    let face = Face::parse(EMBEDDED_FONT_BYTES, 0).ok();
+
     for (cid, sdict, raw_stream) in &page.contents {
         let decoded = decode_stream_bounded(
             sdict,
@@ -140,15 +524,25 @@ pub fn render_pdf_page(
             &limits,
             &mut total_decompressed,
         )?;
-        paint_content_stream(&decoded, xform, &hidden_oc_keys, &mut pixmap);
+        paint_content_stream(
+            &decoded,
+            xform,
+            &hidden_oc_keys,
+            &font_cmaps,
+            &xobjs,
+            face.as_ref(),
+            &mut pixmap,
+            0,
+        );
     }
 
     if opts.render_annotations.unwrap_or(true) {
-        if let Some(pdict) = doc.get_obj(page.obj_id).and_then(|o| doc.resolve_dict(o)) {
+        if let Some(pdict) = page_dict {
             if let Some(annots) = pdict.get("Annots").and_then(|o| doc.resolve(o).as_array()) {
                 for a in annots {
                     if let Some(adict) = doc.resolve_dict(a) {
-                        if let Some(rect) = adict.get("Rect").and_then(|o| doc.resolve(o).as_array()) {
+                        if let Some(rect) = adict.get("Rect").and_then(|o| doc.resolve(o).as_array())
+                        {
                             if rect.len() >= 4 {
                                 let x0 = rect[0].as_f64().unwrap_or(0.0) as f32;
                                 let y0 = rect[1].as_f64().unwrap_or(0.0) as f32;
@@ -165,7 +559,13 @@ pub fn render_pdf_page(
                                     if let Some(path) = pb.finish() {
                                         let mut paint = Paint::default();
                                         paint.set_color(Color::from_rgba8(255, 235, 59, 96));
-                                        pixmap.fill_path(&path, &paint, FillRule::Winding, xform, None);
+                                        pixmap.fill_path(
+                                            &path,
+                                            &paint,
+                                            FillRule::Winding,
+                                            xform,
+                                            None,
+                                        );
                                     }
                                 }
                             }
@@ -193,24 +593,156 @@ pub fn render_pdf_page(
     ))
 }
 
+#[derive(Clone)]
+struct GState {
+    ctm: Transform,
+    fill_color: Color,
+    stroke_color: Color,
+    line_width: f32,
+}
+
+#[derive(Clone)]
+struct TextState {
+    tm: [f32; 6],
+    tlm: [f32; 6],
+    font_name: String,
+    font_size: f32,
+    leading: f32,
+    char_spacing: f32,
+    word_spacing: f32,
+    horiz_scale: f32,
+}
+
+impl Default for TextState {
+    fn default() -> Self {
+        Self {
+            tm: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            tlm: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            font_name: String::new(),
+            font_size: 12.0,
+            leading: 14.0,
+            char_spacing: 0.0,
+            word_spacing: 0.0,
+            horiz_scale: 1.0,
+        }
+    }
+}
+
+fn mat_mul(a: [f32; 6], b: [f32; 6]) -> [f32; 6] {
+    [
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4],
+        a[4] * b[1] + a[5] * b[3] + b[5],
+    ]
+}
+
+fn draw_text_string(
+    text: &str,
+    ts: &mut TextState,
+    face: &Face<'_>,
+    ctm_xform: Transform,
+    fill_color: Color,
+    pixmap: &mut Pixmap,
+) {
+    let upem = f32::from(face.units_per_em()).max(1.0);
+    let glyph_scale = ts.font_size / upem;
+    let mut paint = Paint::default();
+    paint.set_color(fill_color);
+
+    for ch in text.chars() {
+        let gid = face.glyph_index(ch).or_else(|| face.glyph_index('?'));
+        if let Some(gid) = gid {
+            let mut pb = PathBuilder::new();
+            {
+                let mut builder = SkiaOutline { pb: &mut pb };
+                face.outline_glyph(gid, &mut builder);
+            }
+            if let Some(path) = pb.finish() {
+                let text_xform = Transform::from_row(
+                    ts.tm[0] * glyph_scale * ts.horiz_scale,
+                    ts.tm[1] * glyph_scale,
+                    ts.tm[2] * glyph_scale * ts.horiz_scale,
+                    ts.tm[3] * glyph_scale,
+                    ts.tm[4],
+                    ts.tm[5],
+                );
+                let total_xform = ctm_xform.pre_concat(text_xform);
+                pixmap.fill_path(&path, &paint, FillRule::Winding, total_xform, None);
+            }
+            let adv = f32::from(face.glyph_hor_advance(gid).unwrap_or(500));
+            let dx = ((adv / upem) * ts.font_size + ts.char_spacing
+                + if ch == ' ' { ts.word_spacing } else { 0.0 })
+                * ts.horiz_scale;
+            ts.tm[4] += dx * ts.tm[0];
+            ts.tm[5] += dx * ts.tm[1];
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn paint_content_stream(
     stream: &[u8],
     base_xform: Transform,
     hidden_oc_keys: &BTreeSet<String>,
+    font_cmaps: &BTreeMap<String, FontCMap>,
+    xobjs: &BTreeMap<String, XObjResource>,
+    face: Option<&Face<'_>>,
     pixmap: &mut Pixmap,
+    depth: usize,
 ) {
+    if depth >= 4 {
+        return;
+    }
     let mut lex = Lexer::new(stream, 0);
     let mut operands: Vec<PdfObject> = Vec::new();
     let mut pb = PathBuilder::new();
-    let mut fill_color = Color::BLACK;
-    let mut stroke_color = Color::BLACK;
-    let mut line_width = 1.0f32;
+    let mut gstack: Vec<GState> = Vec::new();
+    let mut gs = GState {
+        ctm: Transform::identity(),
+        fill_color: Color::BLACK,
+        stroke_color: Color::BLACK,
+        line_width: 1.0,
+    };
+    let mut ts = TextState::default();
+    let mut in_text = false;
     let mut oc_hidden_stack: Vec<bool> = Vec::new();
+    let mut cur_x = 0.0f32;
+    let mut cur_y = 0.0f32;
 
     while let Some(obj) = lex.parse_object(0) {
         if let PdfObject::Name(ref op) = obj {
             let is_hidden = oc_hidden_stack.iter().any(|&h| h);
+            let active_xform = base_xform.pre_concat(gs.ctm);
             match op.as_str() {
+                "q" => {
+                    gstack.push(gs.clone());
+                    operands.clear();
+                    continue;
+                }
+                "Q" => {
+                    if let Some(prev) = gstack.pop() {
+                        gs = prev;
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "cm" if operands.len() >= 6 => {
+                    let n = operands.len();
+                    let m = Transform::from_row(
+                        operands[n - 6].as_f64().unwrap_or(1.0) as f32,
+                        operands[n - 5].as_f64().unwrap_or(0.0) as f32,
+                        operands[n - 4].as_f64().unwrap_or(0.0) as f32,
+                        operands[n - 3].as_f64().unwrap_or(1.0) as f32,
+                        operands[n - 2].as_f64().unwrap_or(0.0) as f32,
+                        operands[n - 1].as_f64().unwrap_or(0.0) as f32,
+                    );
+                    gs.ctm = gs.ctm.pre_concat(m);
+                    operands.clear();
+                    continue;
+                }
                 "BDC" if operands.len() >= 2 => {
                     let hidden = matches!(
                         (&operands[operands.len() - 2], &operands[operands.len() - 1]),
@@ -231,24 +763,120 @@ fn paint_content_stream(
                     operands.clear();
                     continue;
                 }
+                "g" if !operands.is_empty() => {
+                    let v = operands[operands.len() - 1]
+                        .as_f64()
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0) as f32;
+                    gs.fill_color = Color::from_rgba(v, v, v, 1.0).unwrap_or(Color::BLACK);
+                    operands.clear();
+                    continue;
+                }
+                "G" if !operands.is_empty() => {
+                    let v = operands[operands.len() - 1]
+                        .as_f64()
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0) as f32;
+                    gs.stroke_color = Color::from_rgba(v, v, v, 1.0).unwrap_or(Color::BLACK);
+                    operands.clear();
+                    continue;
+                }
+                "sc" | "scn" if !operands.is_empty() => {
+                    let nums: Vec<f32> = operands.iter().filter_map(PdfObject::as_f64).map(|v| v.clamp(0.0, 1.0) as f32).collect();
+                    if nums.len() >= 4 {
+                        let n = nums.len();
+                        let (c, m, y, k) = (nums[n - 4], nums[n - 3], nums[n - 2], nums[n - 1]);
+                        gs.fill_color = Color::from_rgba((1.0 - c) * (1.0 - k), (1.0 - m) * (1.0 - k), (1.0 - y) * (1.0 - k), 1.0).unwrap_or(Color::BLACK);
+                    } else if nums.len() == 3 {
+                        gs.fill_color = Color::from_rgba(nums[0], nums[1], nums[2], 1.0).unwrap_or(Color::BLACK);
+                    } else if nums.len() == 1 {
+                        gs.fill_color = Color::from_rgba(nums[0], nums[0], nums[0], 1.0).unwrap_or(Color::BLACK);
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "SC" | "SCN" if !operands.is_empty() => {
+                    let nums: Vec<f32> = operands.iter().filter_map(PdfObject::as_f64).map(|v| v.clamp(0.0, 1.0) as f32).collect();
+                    if nums.len() >= 4 {
+                        let n = nums.len();
+                        let (c, m, y, k) = (nums[n - 4], nums[n - 3], nums[n - 2], nums[n - 1]);
+                        gs.stroke_color = Color::from_rgba((1.0 - c) * (1.0 - k), (1.0 - m) * (1.0 - k), (1.0 - y) * (1.0 - k), 1.0).unwrap_or(Color::BLACK);
+                    } else if nums.len() == 3 {
+                        gs.stroke_color = Color::from_rgba(nums[0], nums[1], nums[2], 1.0).unwrap_or(Color::BLACK);
+                    } else if nums.len() == 1 {
+                        gs.stroke_color = Color::from_rgba(nums[0], nums[0], nums[0], 1.0).unwrap_or(Color::BLACK);
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "k" if operands.len() >= 4 => {
+                    let n = operands.len();
+                    let c = operands[n - 4].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+                    let m = operands[n - 3].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+                    let y = operands[n - 2].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+                    let k = operands[n - 1].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+                    gs.fill_color = Color::from_rgba(
+                        (1.0 - c) * (1.0 - k),
+                        (1.0 - m) * (1.0 - k),
+                        (1.0 - y) * (1.0 - k),
+                        1.0,
+                    )
+                    .unwrap_or(Color::BLACK);
+                    operands.clear();
+                    continue;
+                }
+                "K" if operands.len() >= 4 => {
+                    let n = operands.len();
+                    let c = operands[n - 4].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+                    let m = operands[n - 3].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+                    let y = operands[n - 2].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+                    let k = operands[n - 1].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+                    gs.stroke_color = Color::from_rgba(
+                        (1.0 - c) * (1.0 - k),
+                        (1.0 - m) * (1.0 - k),
+                        (1.0 - y) * (1.0 - k),
+                        1.0,
+                    )
+                    .unwrap_or(Color::BLACK);
+                    operands.clear();
+                    continue;
+                }
                 "rg" if operands.len() >= 3 => {
-                    let r = operands[operands.len() - 3].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
-                    let g = operands[operands.len() - 2].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
-                    let b = operands[operands.len() - 1].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
-                    fill_color = Color::from_rgba(r, g, b, 1.0).unwrap_or(Color::BLACK);
+                    let r = operands[operands.len() - 3]
+                        .as_f64()
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0) as f32;
+                    let g = operands[operands.len() - 2]
+                        .as_f64()
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0) as f32;
+                    let b = operands[operands.len() - 1]
+                        .as_f64()
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0) as f32;
+                    gs.fill_color = Color::from_rgba(r, g, b, 1.0).unwrap_or(Color::BLACK);
                     operands.clear();
                     continue;
                 }
                 "RG" if operands.len() >= 3 => {
-                    let r = operands[operands.len() - 3].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
-                    let g = operands[operands.len() - 2].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
-                    let b = operands[operands.len() - 1].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
-                    stroke_color = Color::from_rgba(r, g, b, 1.0).unwrap_or(Color::BLACK);
+                    let r = operands[operands.len() - 3]
+                        .as_f64()
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0) as f32;
+                    let g = operands[operands.len() - 2]
+                        .as_f64()
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0) as f32;
+                    let b = operands[operands.len() - 1]
+                        .as_f64()
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0) as f32;
+                    gs.stroke_color = Color::from_rgba(r, g, b, 1.0).unwrap_or(Color::BLACK);
                     operands.clear();
                     continue;
                 }
                 "w" if !operands.is_empty() => {
-                    line_width = operands[operands.len() - 1].as_f64().unwrap_or(1.0) as f32;
+                    gs.line_width = operands[operands.len() - 1].as_f64().unwrap_or(1.0) as f32;
                     operands.clear();
                     continue;
                 }
@@ -256,6 +884,8 @@ fn paint_content_stream(
                     let x = operands[operands.len() - 2].as_f64().unwrap_or(0.0) as f32;
                     let y = operands[operands.len() - 1].as_f64().unwrap_or(0.0) as f32;
                     pb.move_to(x, y);
+                    cur_x = x;
+                    cur_y = y;
                     operands.clear();
                     continue;
                 }
@@ -263,6 +893,51 @@ fn paint_content_stream(
                     let x = operands[operands.len() - 2].as_f64().unwrap_or(0.0) as f32;
                     let y = operands[operands.len() - 1].as_f64().unwrap_or(0.0) as f32;
                     pb.line_to(x, y);
+                    cur_x = x;
+                    cur_y = y;
+                    operands.clear();
+                    continue;
+                }
+                "c" if operands.len() >= 6 => {
+                    let n = operands.len();
+                    let x1 = operands[n - 6].as_f64().unwrap_or(0.0) as f32;
+                    let y1 = operands[n - 5].as_f64().unwrap_or(0.0) as f32;
+                    let x2 = operands[n - 4].as_f64().unwrap_or(0.0) as f32;
+                    let y2 = operands[n - 3].as_f64().unwrap_or(0.0) as f32;
+                    let x3 = operands[n - 2].as_f64().unwrap_or(0.0) as f32;
+                    let y3 = operands[n - 1].as_f64().unwrap_or(0.0) as f32;
+                    pb.cubic_to(x1, y1, x2, y2, x3, y3);
+                    cur_x = x3;
+                    cur_y = y3;
+                    operands.clear();
+                    continue;
+                }
+                "v" if operands.len() >= 4 => {
+                    let n = operands.len();
+                    let x2 = operands[n - 4].as_f64().unwrap_or(0.0) as f32;
+                    let y2 = operands[n - 3].as_f64().unwrap_or(0.0) as f32;
+                    let x3 = operands[n - 2].as_f64().unwrap_or(0.0) as f32;
+                    let y3 = operands[n - 1].as_f64().unwrap_or(0.0) as f32;
+                    pb.cubic_to(cur_x, cur_y, x2, y2, x3, y3);
+                    cur_x = x3;
+                    cur_y = y3;
+                    operands.clear();
+                    continue;
+                }
+                "y" if operands.len() >= 4 => {
+                    let n = operands.len();
+                    let x1 = operands[n - 4].as_f64().unwrap_or(0.0) as f32;
+                    let y1 = operands[n - 3].as_f64().unwrap_or(0.0) as f32;
+                    let x3 = operands[n - 2].as_f64().unwrap_or(0.0) as f32;
+                    let y3 = operands[n - 1].as_f64().unwrap_or(0.0) as f32;
+                    pb.cubic_to(x1, y1, x3, y3, x3, y3);
+                    cur_x = x3;
+                    cur_y = y3;
+                    operands.clear();
+                    continue;
+                }
+                "h" => {
+                    pb.close();
                     operands.clear();
                     continue;
                 }
@@ -271,9 +946,13 @@ fn paint_content_stream(
                     let y = operands[operands.len() - 3].as_f64().unwrap_or(0.0) as f32;
                     let w = operands[operands.len() - 2].as_f64().unwrap_or(0.0) as f32;
                     let h = operands[operands.len() - 1].as_f64().unwrap_or(0.0) as f32;
-                    if let Some(r) = tiny_skia::Rect::from_xywh(x, y, w.abs().max(0.1), h.abs().max(0.1)) {
+                    if let Some(r) =
+                        tiny_skia::Rect::from_xywh(x, y, w.abs().max(0.1), h.abs().max(0.1))
+                    {
                         pb.push_rect(r);
                     }
+                    cur_x = x;
+                    cur_y = y;
                     operands.clear();
                     continue;
                 }
@@ -284,12 +963,12 @@ fn paint_content_stream(
                     if let Some(path) = core::mem::take(&mut pb).finish() {
                         if !is_hidden {
                             let mut paint = Paint::default();
-                            paint.set_color(stroke_color);
+                            paint.set_color(gs.stroke_color);
                             let stroke = Stroke {
-                                width: line_width.max(0.5),
+                                width: gs.line_width.max(0.5),
                                 ..Default::default()
                             };
-                            pixmap.stroke_path(&path, &paint, &stroke, base_xform, None);
+                            pixmap.stroke_path(&path, &paint, &stroke, active_xform, None);
                         }
                     }
                     operands.clear();
@@ -299,34 +978,42 @@ fn paint_content_stream(
                     if let Some(path) = core::mem::take(&mut pb).finish() {
                         if !is_hidden {
                             let mut paint = Paint::default();
-                            paint.set_color(fill_color);
+                            paint.set_color(gs.fill_color);
                             let rule = if op == "f*" {
                                 FillRule::EvenOdd
                             } else {
                                 FillRule::Winding
                             };
-                            pixmap.fill_path(&path, &paint, rule, base_xform, None);
+                            pixmap.fill_path(&path, &paint, rule, active_xform, None);
                         }
                     }
                     operands.clear();
                     continue;
                 }
-                "B" | "B*" => {
+                "B" | "B*" | "b" | "b*" => {
+                    if op == "b" || op == "b*" {
+                        pb.close();
+                    }
                     if let Some(path) = core::mem::take(&mut pb).finish() {
                         if !is_hidden {
+                            let rule = if op.ends_with('*') {
+                                FillRule::EvenOdd
+                            } else {
+                                FillRule::Winding
+                            };
                             let mut fpaint = Paint::default();
-                            fpaint.set_color(fill_color);
-                            pixmap.fill_path(&path, &fpaint, FillRule::Winding, base_xform, None);
+                            fpaint.set_color(gs.fill_color);
+                            pixmap.fill_path(&path, &fpaint, rule, active_xform, None);
                             let mut spaint = Paint::default();
-                            spaint.set_color(stroke_color);
+                            spaint.set_color(gs.stroke_color);
                             pixmap.stroke_path(
                                 &path,
                                 &spaint,
                                 &Stroke {
-                                    width: line_width.max(0.5),
+                                    width: gs.line_width.max(0.5),
                                     ..Default::default()
                                 },
-                                base_xform,
+                                active_xform,
                                 None,
                             );
                         }
@@ -336,6 +1023,208 @@ fn paint_content_stream(
                 }
                 "n" => {
                     pb = PathBuilder::new();
+                    operands.clear();
+                    continue;
+                }
+                "BT" => {
+                    in_text = true;
+                    ts.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                    ts.tlm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                    operands.clear();
+                    continue;
+                }
+                "ET" => {
+                    in_text = false;
+                    operands.clear();
+                    continue;
+                }
+                "Tf" if operands.len() >= 2 => {
+                    if let Some(fname) = operands[operands.len() - 2].as_name() {
+                        ts.font_name = fname.to_string();
+                    }
+                    ts.font_size = operands[operands.len() - 1]
+                        .as_f64()
+                        .unwrap_or(12.0)
+                        .abs()
+                        .max(0.1) as f32;
+                    operands.clear();
+                    continue;
+                }
+                "TL" if !operands.is_empty() => {
+                    ts.leading = operands[operands.len() - 1].as_f64().unwrap_or(14.0) as f32;
+                    operands.clear();
+                    continue;
+                }
+                "Tc" if !operands.is_empty() => {
+                    ts.char_spacing = operands[operands.len() - 1].as_f64().unwrap_or(0.0) as f32;
+                    operands.clear();
+                    continue;
+                }
+                "Tw" if !operands.is_empty() => {
+                    ts.word_spacing = operands[operands.len() - 1].as_f64().unwrap_or(0.0) as f32;
+                    operands.clear();
+                    continue;
+                }
+                "Tz" if !operands.is_empty() => {
+                    ts.horiz_scale =
+                        (operands[operands.len() - 1].as_f64().unwrap_or(100.0) / 100.0) as f32;
+                    operands.clear();
+                    continue;
+                }
+                "Td" | "TD" if in_text && operands.len() >= 2 => {
+                    let tx = operands[operands.len() - 2].as_f64().unwrap_or(0.0) as f32;
+                    let ty = operands[operands.len() - 1].as_f64().unwrap_or(0.0) as f32;
+                    if op == "TD" {
+                        ts.leading = -ty;
+                    }
+                    ts.tlm = mat_mul([1.0, 0.0, 0.0, 1.0, tx, ty], ts.tlm);
+                    ts.tm = ts.tlm;
+                    operands.clear();
+                    continue;
+                }
+                "Tm" if in_text && operands.len() >= 6 => {
+                    let n = operands.len();
+                    ts.tm = [
+                        operands[n - 6].as_f64().unwrap_or(1.0) as f32,
+                        operands[n - 5].as_f64().unwrap_or(0.0) as f32,
+                        operands[n - 4].as_f64().unwrap_or(0.0) as f32,
+                        operands[n - 3].as_f64().unwrap_or(1.0) as f32,
+                        operands[n - 2].as_f64().unwrap_or(0.0) as f32,
+                        operands[n - 1].as_f64().unwrap_or(0.0) as f32,
+                    ];
+                    ts.tlm = ts.tm;
+                    operands.clear();
+                    continue;
+                }
+                "T*" if in_text => {
+                    ts.tlm = mat_mul([1.0, 0.0, 0.0, 1.0, 0.0, -ts.leading], ts.tlm);
+                    ts.tm = ts.tlm;
+                    operands.clear();
+                    continue;
+                }
+                "Tj" | "'" | "\"" if in_text && !operands.is_empty() => {
+                    if op == "'" || op == "\"" {
+                        ts.tlm = mat_mul([1.0, 0.0, 0.0, 1.0, 0.0, -ts.leading], ts.tlm);
+                        ts.tm = ts.tlm;
+                    }
+                    if let Some(raw) = operands[operands.len() - 1].as_bytes() {
+                        let decoded = font_cmaps
+                            .get(&ts.font_name)
+                            .map(|cm| cm.decode_bytes(raw))
+                            .unwrap_or_else(|| decode_pdf_text_string(raw));
+                        if !is_hidden {
+                            if let Some(f) = face {
+                                draw_text_string(
+                                    &decoded,
+                                    &mut ts,
+                                    f,
+                                    active_xform,
+                                    gs.fill_color,
+                                    pixmap,
+                                );
+                            }
+                        }
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "TJ" if in_text && !operands.is_empty() => {
+                    if let Some(arr) = operands[operands.len() - 1].as_array() {
+                        let cmap = font_cmaps.get(&ts.font_name);
+                        for item in arr {
+                            match item {
+                                PdfObject::Str(raw) => {
+                                    let decoded = cmap
+                                        .map(|cm| cm.decode_bytes(raw))
+                                        .unwrap_or_else(|| decode_pdf_text_string(raw));
+                                    if !is_hidden {
+                                        if let Some(f) = face {
+                                            draw_text_string(
+                                                &decoded,
+                                                &mut ts,
+                                                f,
+                                                active_xform,
+                                                gs.fill_color,
+                                                pixmap,
+                                            );
+                                        }
+                                    }
+                                }
+                                PdfObject::Int(k) => {
+                                    let dx = -(*k as f32 / 1000.0) * ts.font_size * ts.horiz_scale;
+                                    ts.tm[4] += dx * ts.tm[0];
+                                    ts.tm[5] += dx * ts.tm[1];
+                                }
+                                PdfObject::Real(k) => {
+                                    let dx = -(*k as f32 / 1000.0) * ts.font_size * ts.horiz_scale;
+                                    ts.tm[4] += dx * ts.tm[0];
+                                    ts.tm[5] += dx * ts.tm[1];
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "Do" if !operands.is_empty() => {
+                    if let Some(name) = operands[operands.len() - 1].as_name() {
+                        if !is_hidden {
+                            if let Some(xobj) = xobjs.get(name) {
+                                match xobj {
+                                    XObjResource::Form {
+                                        fonts,
+                                        xobjs: sub_x,
+                                        stream: sub_s,
+                                    } => {
+                                        paint_content_stream(
+                                            sub_s,
+                                            active_xform,
+                                            hidden_oc_keys,
+                                            fonts,
+                                            sub_x,
+                                            face,
+                                            pixmap,
+                                            depth + 1,
+                                        );
+                                    }
+                                    XObjResource::Image {
+                                        width,
+                                        height,
+                                        rgba,
+                                    } => {
+                                        if let Some(size) = IntSize::from_wh(*width, *height) {
+                                            if let Some(img_pm) =
+                                                Pixmap::from_vec(rgba.clone(), size)
+                                            {
+                                                let unit_xform = active_xform.pre_concat(
+                                                    Transform::from_row(
+                                                        1.0 / (*width as f32),
+                                                        0.0,
+                                                        0.0,
+                                                        -1.0 / (*height as f32),
+                                                        0.0,
+                                                        1.0,
+                                                    ),
+                                                );
+                                                pixmap.draw_pixmap(
+                                                    0,
+                                                    0,
+                                                    img_pm.as_ref(),
+                                                    &PixmapPaint {
+                                                        quality: FilterQuality::Bilinear,
+                                                        ..Default::default()
+                                                    },
+                                                    unit_xform,
+                                                    None,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     operands.clear();
                     continue;
                 }

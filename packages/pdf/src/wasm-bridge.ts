@@ -186,12 +186,33 @@ async function loadWasmModule(
     const res = await WebAssembly.instantiate(source, {});
     return res.instance;
   }
+  if (typeof source === "string") {
+    if (source.startsWith("file://")) {
+      const fsSpec = "node:fs/promises";
+      const { readFile } = (await import(/* @vite-ignore */ fsSpec)) as {
+        readonly readFile: (p: URL) => Promise<Uint8Array<ArrayBuffer>>;
+      };
+      const bytes = await readFile(new URL(source));
+      const res = await WebAssembly.instantiate(bytes, {});
+      return res.instance;
+    }
+    const resp = await fetch(source);
+    if (!resp.ok) {
+      throw new PdfError(
+        "PDF1004_WASM_TRAP",
+        "runtime",
+        `Failed to fetch Wasm module (${resp.status}).`,
+        false,
+      );
+    }
+    const bytes = await resp.arrayBuffer();
+    const res = await WebAssembly.instantiate(bytes, {});
+    return res.instance;
+  }
   const url =
     source instanceof URL
       ? source
-      : typeof source === "string"
-        ? new URL(source, import.meta.url)
-        : new URL("../wasm/pdf_core_wasm.wasm", import.meta.url);
+      : new URL("../wasm/pdf_core_wasm.wasm", import.meta.url);
 
   if (url.protocol === "file:") {
     const fsSpec = "node:fs/promises";

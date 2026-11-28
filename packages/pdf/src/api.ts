@@ -30,6 +30,7 @@ import {
   markHandleDisposed,
   markHandlePinned,
   schedulePdfOp,
+  setHandleBytes,
 } from "./worker-scheduler.js";
 
 export { configurePdfRuntime, disposePdfWorkers } from "./worker-scheduler.js";
@@ -271,6 +272,7 @@ export async function openPdf(
     options?.signal,
   );
   markHandlePinned(opened.handleId, 0);
+  setHandleBytes(opened.handleId, bytes);
   return createDocumentHandle(opened.handleId, opened.pageCount);
 }
 

@@ -1,0 +1,21 @@
+[package]
+name = "pdf-render-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pdf-common = { path = "../pdf-common" }
+pdf-core-wasm = { path = "../pdf-core-wasm" }
+serde.workspace = true
+serde_json.workspace = true
+tiny-skia = { version = "0.11", default-features = false, features = [
+  "std",
+  "simd",
+] }
+png = { version = "0.17" }
+jpeg-encoder = { version = "0.6", default-features = false }
+image-webp = { version = "0.2" }

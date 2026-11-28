@@ -31,7 +31,16 @@ const queue: QueuedJob[] = [];
 const disposedHandles = new Set<number>();
 const trappedHandles = new Set<number>();
 const handleWorkerMap = new Map<number, number>();
+const handleBytesMap = new Map<number, Uint8Array>();
 let activeCount = 0;
+
+export function setHandleBytes(handleId: number, bytes: Uint8Array): void {
+  handleBytesMap.set(handleId, bytes);
+}
+
+export function getHandleBytes(handleId: number): Uint8Array | undefined {
+  return handleBytesMap.get(handleId);
+}
 
 export function configurePdfRuntime(config: PdfRuntimeConfig): void {
   runtimeConfig = { ...runtimeConfig, ...config };
@@ -50,6 +59,7 @@ export function markHandlePinned(handleId: number, workerSlot = 0): void {
 export function markHandleDisposed(handleId: number): void {
   disposedHandles.add(handleId);
   handleWorkerMap.delete(handleId);
+  handleBytesMap.delete(handleId);
 }
 
 export function simulateWorkerTrapForWorker(workerSlot = 0): void {

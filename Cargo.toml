@@ -1,6 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/pdf-common", "crates/pdf-core-wasm"]
+members = [
+  "crates/pdf-common",
+  "crates/pdf-core-wasm",
+  "crates/pdf-render-wasm",
+]
 
 [workspace.package]
 version = "1.0.0-beta.1"

@@ -144,7 +144,10 @@ async function loadWasmModule(
         : new URL("../wasm/pdf_core_wasm.wasm", import.meta.url);
 
   if (url.protocol === "file:") {
-    const { readFile } = await import("node:fs/promises");
+    const fsSpec = "node:fs/promises";
+    const { readFile } = (await import(/* @vite-ignore */ fsSpec)) as {
+      readonly readFile: (p: URL) => Promise<Uint8Array<ArrayBuffer>>;
+    };
     const bytes = await readFile(url);
     const res = await WebAssembly.instantiate(bytes, {});
     return res.instance;

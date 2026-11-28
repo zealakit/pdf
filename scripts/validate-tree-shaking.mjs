@@ -18,7 +18,7 @@ if (!existsSync(pdfDist)) {
 const coreOut = await build({
   stdin: {
     contents: `import { inspectPdf, extractText } from "@zealakit/pdf"; console.log(inspectPdf, extractText);`,
-    resolveDir: root,
+    resolveDir: path.join(root, "packages", "pdf"),
     loader: "ts",
   },
   bundle: true,

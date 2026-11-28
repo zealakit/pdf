@@ -191,6 +191,21 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  packages/pdf: {}
+
+  packages/ui-core:
+    dependencies:
+      '@zealakit/pdf':
+        specifier: workspace:*
+        version: link:../pdf
+      '@zealakit/ui-engine':
+        specifier: link:../../../../../starup-projects/ui-engine
+        version: link:../../../../../starup-projects/ui-engine
+    devDependencies:
+      happy-dom:
+        specifier: ^21.0.4
+        version: 21.0.4
+
 packages:
 
   '@esbuild/aix-ppc64@0.25.12':

@@ -11,7 +11,9 @@ crate-type = ["cdylib", "rlib"]
 pdf-common = { path = "../pdf-common" }
 serde.workspace = true
 serde_json.workspace = true
-flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
+flate2 = { version = "1.0", default-features = false, features = [
+  "rust_backend",
+] }
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 sha2 = "0.10"

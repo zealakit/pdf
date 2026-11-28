@@ -1,0 +1,506 @@
+import {
+  PdfError,
+  type AcroFormField,
+  type ApplyEditsOptions,
+  type ExtractTablesOptions,
+  type ExtractTextOptions,
+  type FillFormOptions,
+  type FontLoader,
+  type FontSource,
+  type GeneratePdfSpec,
+  type MergePdfOptions,
+  type PageRangeSpec,
+  type PdfCallOptions,
+  type PdfDocumentHandle,
+  type PdfInput,
+  type PdfInspection,
+  type PdfOpenOptions,
+  type PdfOutlineNode,
+  type PdfPageRotation,
+  type PdfPageText,
+  type PdfSearchMatch,
+  type PdfTable,
+  type PdfWasmInitOptions,
+  type SearchTextOptions,
+  type SplitPdfOptions,
+} from "./types.js";
+import { normalizePdfInput, setCoreWasmSource } from "./wasm-bridge.js";
+import {
+  assertHandleActive,
+  markHandleDisposed,
+  markHandlePinned,
+  schedulePdfOp,
+} from "./worker-scheduler.js";
+
+export { configurePdfRuntime, disposePdfWorkers } from "./worker-scheduler.js";
+
+export async function initPdfWasm(options?: PdfWasmInitOptions): Promise<void> {
+  setCoreWasmSource(options);
+  await schedulePdfOp("init", { options }, 0);
+}
+
+function serializeFonts(
+  fonts?: Readonly<Record<string, FontSource>>,
+): Record<string, number[]> | undefined {
+  if (fonts === undefined) {
+    return undefined;
+  }
+  const out: Record<string, number[]> = {};
+  for (const [k, v] of Object.entries(fonts)) {
+    const u8 = v instanceof Uint8Array ? v : new Uint8Array(v);
+    out[k] = Array.from(u8);
+  }
+  return out;
+}
+
+async function withFontLoaderRetry<T>(
+  fonts: Readonly<Record<string, FontSource>> | undefined,
+  fontLoader: FontLoader | undefined,
+  run: (mergedFonts: Record<string, number[]> | undefined) => Promise<T>,
+): Promise<T> {
+  let merged = serializeFonts(fonts);
+  try {
+    return await run(merged);
+  } catch (err) {
+    if (
+      err instanceof PdfError &&
+      err.code === "PDF4003_FONT_MISSING_GLYPH" &&
+      fontLoader !== undefined
+    ) {
+      const fontName = String(err.details["fontName"] ?? "default");
+      const sample = String(err.details["sample"] ?? "");
+      const loaded = await fontLoader(fontName, sample);
+      if (loaded !== null) {
+        const u8 =
+          loaded instanceof Uint8Array ? loaded : new Uint8Array(loaded);
+        merged = { ...merged, [fontName]: Array.from(u8) };
+        return await run(merged);
+      }
+    }
+    throw err;
+  }
+}
+
+function createDocumentHandle(
+  handleId: number,
+  pageCount: number,
+): PdfDocumentHandle {
+  let disposed = false;
+
+  const ensureActive = (): void => {
+    if (disposed) {
+      throw new PdfError(
+        "PDF1008_HANDLE_DISPOSED",
+        "runtime",
+        `PDF document handle ${handleId} has been disposed.`,
+        false,
+        { handleId },
+      );
+    }
+    assertHandleActive(handleId);
+  };
+
+  return {
+    id: String(handleId),
+    pageCount,
+    async inspect(options?: PdfCallOptions): Promise<PdfInspection> {
+      ensureActive();
+      return schedulePdfOp<PdfInspection>(
+        "inspect",
+        { handleId },
+        2,
+        options?.signal,
+      );
+    },
+    async extractOutline(
+      options?: PdfCallOptions,
+    ): Promise<readonly PdfOutlineNode[]> {
+      ensureActive();
+      return schedulePdfOp<readonly PdfOutlineNode[]>(
+        "outline",
+        { handleId },
+        2,
+        options?.signal,
+      );
+    },
+    async extractText(
+      options?: ExtractTextOptions,
+    ): Promise<readonly PdfPageText[]> {
+      ensureActive();
+      return schedulePdfOp<readonly PdfPageText[]>(
+        "extractText",
+        {
+          handleId,
+          options: {
+            pages: options?.pages,
+            startPage: options?.startPage,
+            endPage: options?.endPage,
+            includeSpans: options?.includeSpans,
+            normalizeNfc: options?.normalizeNfc,
+          },
+        },
+        2,
+        options?.signal,
+      );
+    },
+    async search(
+      options: SearchTextOptions,
+    ): Promise<readonly PdfSearchMatch[]> {
+      ensureActive();
+      return schedulePdfOp<readonly PdfSearchMatch[]>(
+        "search",
+        {
+          handleId,
+          options: {
+            query: options.query,
+            pages: options.pages,
+            caseSensitive: options.caseSensitive,
+            diacriticInsensitive: options.diacriticInsensitive,
+            wholeWord: options.wholeWord,
+            maxMatches: options.maxMatches,
+          },
+        },
+        2,
+        options.signal,
+      );
+    },
+    async extractTables(
+      options?: ExtractTablesOptions,
+    ): Promise<readonly PdfTable[]> {
+      ensureActive();
+      const raw = await schedulePdfOp<PdfTable[]>(
+        "extractTables",
+        {
+          handleId,
+          options: {
+            pages: options?.pages,
+            csvFormulaGuard: options?.csvFormulaGuard,
+          },
+        },
+        2,
+        options?.signal,
+      );
+      return raw.map((t) => ({
+        ...t,
+        markdown: options?.includeMarkdown === false ? undefined : t.markdown,
+        csv: options?.includeCsv === false ? undefined : t.csv,
+      }));
+    },
+    async getFormFields(
+      options?: PdfCallOptions,
+    ): Promise<readonly AcroFormField[]> {
+      ensureActive();
+      return schedulePdfOp<readonly AcroFormField[]>(
+        "getFields",
+        { handleId },
+        2,
+        options?.signal,
+      );
+    },
+    async fillForm(options: FillFormOptions): Promise<Uint8Array> {
+      ensureActive();
+      return withFontLoaderRetry(options.fonts, options.fontLoader, (fonts) =>
+        schedulePdfOp<Uint8Array>(
+          "fillForm",
+          {
+            handleId,
+            options: {
+              values: options.values,
+              flatten: options.flatten,
+              fonts,
+            },
+          },
+          2,
+          options.signal,
+        ),
+      );
+    },
+    async applyEditsAndExport(options: ApplyEditsOptions): Promise<Uint8Array> {
+      ensureActive();
+      return withFontLoaderRetry(options.fonts, options.fontLoader, (fonts) =>
+        schedulePdfOp<Uint8Array>(
+          "applyEdits",
+          {
+            handleId,
+            options: {
+              pageOrder: options.pageOrder,
+              pageRotations: options.pageRotations,
+              annotations: options.annotations,
+              flatten: options.flatten,
+              stripDangerousActions: options.stripDangerousActions,
+              fonts,
+            },
+          },
+          2,
+          options.signal,
+        ),
+      );
+    },
+    async dispose(): Promise<void> {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      markHandleDisposed(handleId);
+      await schedulePdfOp("close", { handleId }, 2).catch(() => undefined);
+    },
+    async [Symbol.asyncDispose](): Promise<void> {
+      await this.dispose();
+    },
+  };
+}
+
+export async function openPdf(
+  input: PdfInput,
+  options?: PdfOpenOptions,
+): Promise<PdfDocumentHandle> {
+  const bytes = await normalizePdfInput(input);
+  const opened = await schedulePdfOp<{
+    readonly handleId: number;
+    readonly pageCount: number;
+  }>(
+    "open",
+    {
+      bytes,
+      options: {
+        password: options?.password,
+        limits: options?.limits,
+      },
+    },
+    2,
+    options?.signal,
+  );
+  markHandlePinned(opened.handleId, 0);
+  return createDocumentHandle(opened.handleId, opened.pageCount);
+}
+
+async function withTempDoc<T>(
+  input: PdfInput,
+  options: PdfOpenOptions | undefined,
+  fn: (doc: PdfDocumentHandle) => Promise<T>,
+): Promise<T> {
+  const doc = await openPdf(input, options);
+  try {
+    return await fn(doc);
+  } finally {
+    await doc.dispose();
+  }
+}
+
+export async function inspectPdf(
+  input: PdfInput,
+  options?: PdfOpenOptions,
+): Promise<PdfInspection> {
+  return withTempDoc(input, options, (doc) => doc.inspect(options));
+}
+
+export async function extractOutline(
+  input: PdfInput,
+  options?: PdfOpenOptions,
+): Promise<readonly PdfOutlineNode[]> {
+  return withTempDoc(input, options, (doc) => doc.extractOutline(options));
+}
+
+export async function extractText(
+  input: PdfInput,
+  options?: PdfOpenOptions & ExtractTextOptions,
+): Promise<readonly PdfPageText[]> {
+  return withTempDoc(input, options, (doc) => doc.extractText(options));
+}
+
+export async function searchText(
+  input: PdfInput,
+  options: PdfOpenOptions & SearchTextOptions,
+): Promise<readonly PdfSearchMatch[]> {
+  return withTempDoc(input, options, (doc) => doc.search(options));
+}
+
+export async function extractTables(
+  input: PdfInput,
+  options?: PdfOpenOptions & ExtractTablesOptions,
+): Promise<readonly PdfTable[]> {
+  return withTempDoc(input, options, (doc) => doc.extractTables(options));
+}
+
+export async function splitPdf(
+  input: PdfInput,
+  ranges: readonly PageRangeSpec[],
+  options?: PdfOpenOptions & SplitPdfOptions,
+): Promise<Uint8Array> {
+  return withTempDoc(input, options, (doc) =>
+    schedulePdfOp<Uint8Array>(
+      "split",
+      {
+        handleId: Number(doc.id),
+        options: {
+          ranges,
+          preserveOutline: options?.preserveOutline,
+          stripDangerousActions: options?.stripDangerousActions,
+        },
+      },
+      2,
+      options?.signal,
+    ),
+  );
+}
+
+export async function mergePdfs(
+  inputs: readonly PdfInput[],
+  options?: MergePdfOptions,
+): Promise<Uint8Array> {
+  const handles: PdfDocumentHandle[] = [];
+  try {
+    for (const inp of inputs) {
+      handles.push(
+        await openPdf(inp, {
+          signal: options?.signal,
+          limits: options?.limits,
+        }),
+      );
+    }
+    return await schedulePdfOp<Uint8Array>(
+      "merge",
+      {
+        handleIds: handles.map((h) => Number(h.id)),
+        options: {
+          formConflictPolicy: options?.formConflictPolicy,
+          bookmarkTitles: options?.bookmarkTitles,
+          stripDangerousActions: options?.stripDangerousActions,
+        },
+      },
+      2,
+      options?.signal,
+    );
+  } finally {
+    await Promise.all(handles.map((h) => h.dispose()));
+  }
+}
+
+export async function reorderPages(
+  input: PdfInput,
+  pageOrder: readonly number[],
+  options?: PdfOpenOptions,
+): Promise<Uint8Array> {
+  return withTempDoc(input, options, (doc) =>
+    schedulePdfOp<Uint8Array>(
+      "reorder",
+      {
+        handleId: Number(doc.id),
+        options: { order: pageOrder },
+      },
+      2,
+      options?.signal,
+    ),
+  );
+}
+
+export async function rotatePages(
+  input: PdfInput,
+  rotations: Readonly<Record<number, PdfPageRotation>>,
+  options?: PdfOpenOptions,
+): Promise<Uint8Array> {
+  const list = Object.entries(rotations).map(([idx, degrees]) => ({
+    pageIndex: Number(idx),
+    degrees,
+  }));
+  return withTempDoc(input, options, (doc) =>
+    schedulePdfOp<Uint8Array>(
+      "rotate",
+      {
+        handleId: Number(doc.id),
+        options: { rotations: list },
+      },
+      2,
+      options?.signal,
+    ),
+  );
+}
+
+export async function insertBlankPages(
+  input: PdfInput,
+  indices: readonly number[],
+  options?: PdfOpenOptions,
+): Promise<Uint8Array> {
+  return withTempDoc(input, options, async (doc) => {
+    const afterPageIndex = indices.length > 0 ? indices[0] : 0;
+    return schedulePdfOp<Uint8Array>(
+      "insertBlank",
+      {
+        handleId: Number(doc.id),
+        options: {
+          afterPageIndex,
+          count: indices.length.valueOf() || 1,
+        },
+      },
+      2,
+      options?.signal,
+    );
+  });
+}
+
+export async function deletePages(
+  input: PdfInput,
+  indices: readonly number[],
+  options?: PdfOpenOptions,
+): Promise<Uint8Array> {
+  return withTempDoc(input, options, (doc) =>
+    schedulePdfOp<Uint8Array>(
+      "deletePages",
+      {
+        handleId: Number(doc.id),
+        options: { pages: indices },
+      },
+      2,
+      options?.signal,
+    ),
+  );
+}
+
+export async function getFormFields(
+  input: PdfInput,
+  options?: PdfOpenOptions,
+): Promise<readonly AcroFormField[]> {
+  return withTempDoc(input, options, (doc) => doc.getFormFields(options));
+}
+
+export async function fillForm(
+  input: PdfInput,
+  options: PdfOpenOptions & FillFormOptions,
+): Promise<Uint8Array> {
+  return withTempDoc(input, options, (doc) => doc.fillForm(options));
+}
+
+export async function generatePdf(
+  spec: GeneratePdfSpec,
+  options?: PdfCallOptions,
+): Promise<Uint8Array> {
+  const mappedBlocks = spec.blocks.map((b) => {
+    if (b.kind === "keyValue") {
+      return {
+        kind: "keyValue",
+        items: b.items.map((it) => ({ key: it.label, value: it.value })),
+      };
+    }
+    return b;
+  });
+
+  return withFontLoaderRetry(spec.fonts, spec.fontLoader, (fonts) =>
+    schedulePdfOp<Uint8Array>(
+      "generate",
+      {
+        spec: {
+          title: spec.title,
+          pageSize: spec.pageSize,
+          orientation: spec.orientation,
+          marginsPt: spec.marginsPt,
+          headerText: spec.headerText,
+          footerText: spec.footerText,
+          blocks: mappedBlocks,
+          fonts,
+        },
+      },
+      2,
+      options?.signal,
+    ),
+  );
+}

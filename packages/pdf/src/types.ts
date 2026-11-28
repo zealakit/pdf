@@ -1,0 +1,451 @@
+export type PdfDomain =
+  | "runtime"
+  | "parse"
+  | "extract"
+  | "manipulate"
+  | "render"
+  | "ui";
+export type PdfInput = Uint8Array | ArrayBuffer | Blob | File;
+export type PdfPageRotation = 0 | 90 | 180 | 270;
+
+export type PdfErrorCode =
+  | "PDF1001_EMPTY_OR_TRUNCATED"
+  | "PDF1002_INPUT_TOO_LARGE"
+  | "PDF1003_PAGE_LIMIT_EXCEEDED"
+  | "PDF1004_WASM_TRAP"
+  | "PDF1005_ABORTED"
+  | "PDF1006_INVALID_TOOL_ARGS"
+  | "PDF1007_DECOMPRESSION_BOMB"
+  | "PDF1008_HANDLE_DISPOSED"
+  | "PDF2001_PASSWORD_REQUIRED"
+  | "PDF2002_INVALID_PASSWORD"
+  | "PDF2003_PERMISSION_DENIED"
+  | "PDF2004_CORRUPT_XREF"
+  | "PDF2005_INVALID_HEADER"
+  | "PDF2006_XFA_UNSUPPORTED"
+  | "PDF2007_CIRCULAR_REFERENCE"
+  | "PDF3001_PAGE_OUT_OF_RANGE"
+  | "PDF3002_TABLE_PARSE_FAILED"
+  | "PDF4001_FORM_FIELD_NOT_FOUND"
+  | "PDF4002_INVALID_FIELD_VALUE"
+  | "PDF4003_FONT_MISSING_GLYPH"
+  | "PDF4004_GENERATE_SPEC_INVALID"
+  | "PDF5001_RENDER_FAILED"
+  | "PDF5002_CANVAS_AREA_EXCEEDED"
+  | "PDF5003_FONT_LOAD_FAILED";
+
+export type PdfErrorDetails = Readonly<Record<string, unknown>>;
+
+export class PdfError extends Error {
+  readonly code: PdfErrorCode;
+  readonly domain: PdfDomain;
+  readonly recoverable: boolean;
+  readonly details: PdfErrorDetails;
+
+  constructor(
+    code: PdfErrorCode,
+    domain: PdfDomain,
+    message: string,
+    recoverable = false,
+    details: PdfErrorDetails = {},
+  ) {
+    super(message);
+    this.name = "PdfError";
+    this.code = code;
+    this.domain = domain;
+    this.recoverable = recoverable;
+    this.details = Object.freeze({ ...details });
+  }
+}
+
+export type PdfWasmInitOptions = {
+  readonly core?: WebAssembly.Module | BufferSource | URL | string | undefined;
+  readonly render?:
+    | WebAssembly.Module
+    | BufferSource
+    | URL
+    | string
+    | undefined;
+};
+
+export type PdfSafetyLimits = {
+  readonly maxInputBytes?: number | undefined;
+  readonly maxPageCount?: number | undefined;
+  readonly maxStreamBytes?: number | undefined;
+  readonly maxTotalDecompressedBytes?: number | undefined;
+  readonly maxObjectDepth?: number | undefined;
+};
+
+export type PdfRuntimeConfig = {
+  readonly worker?: boolean | "auto" | undefined;
+  readonly maxWorkers?: number | undefined;
+  readonly idleTimeoutMs?: number | undefined;
+  readonly workerUrl?: URL | string | undefined;
+};
+
+export type PdfOpenOptions = {
+  readonly password?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly worker?: boolean | "auto" | undefined;
+  readonly transferInput?: boolean | undefined;
+  readonly limits?: PdfSafetyLimits | undefined;
+};
+
+export type PdfCallOptions = {
+  readonly signal?: AbortSignal | undefined;
+  readonly limits?: PdfSafetyLimits | undefined;
+};
+
+export type PdfPermissions = {
+  readonly canPrint: boolean;
+  readonly canModify: boolean;
+  readonly canCopy: boolean;
+  readonly canAnnotate: boolean;
+  readonly canFillForms: boolean;
+  readonly canAssemble: boolean;
+};
+
+export type PdfRectPt = {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+};
+
+export type PdfPoint = {
+  readonly x: number;
+  readonly y: number;
+};
+
+export type PdfMetadata = {
+  readonly title: string | null;
+  readonly author: string | null;
+  readonly subject: string | null;
+  readonly keywords: string | null;
+  readonly creator: string | null;
+  readonly producer: string | null;
+  readonly creationDate: string | null;
+  readonly modDate: string | null;
+};
+
+export type PdfPageHeuristic = {
+  readonly index: number;
+  readonly widthPt: number;
+  readonly heightPt: number;
+  readonly rotation: PdfPageRotation;
+  readonly mediaBox: PdfRectPt;
+  readonly cropBox: PdfRectPt;
+  readonly charCount: number;
+  readonly imageCount: number;
+  readonly vectorOpCount: number;
+  readonly isLikelyScanned: boolean;
+  readonly hasVisualGraphics: boolean;
+};
+
+export type PdfInspection = {
+  readonly pdfVersion: string;
+  readonly pageCount: number;
+  readonly isEncrypted: boolean;
+  readonly requiresPassword: boolean;
+  readonly repaired: boolean;
+  readonly permissions: PdfPermissions;
+  readonly hasAcroForm: boolean;
+  readonly hasXfa: boolean;
+  readonly hasOutline: boolean;
+  readonly metadata: PdfMetadata;
+  readonly pages: readonly PdfPageHeuristic[];
+  readonly byteLength: number;
+};
+
+export type PdfOutlineNode = {
+  readonly id: string;
+  readonly title: string;
+  readonly pageIndex: number | null;
+  readonly destTopPt: number | null;
+  readonly destLeftPt: number | null;
+  readonly zoom: number | null;
+  readonly children: readonly PdfOutlineNode[];
+};
+
+export type PdfTextSpan = {
+  readonly text: string;
+  readonly rectPt: PdfRectPt;
+  readonly fontSizePt: number;
+  readonly charOffsetStart: number;
+  readonly charOffsetEnd: number;
+};
+
+export type PdfPageText = {
+  readonly pageIndex: number;
+  readonly text: string;
+  readonly spans?: readonly PdfTextSpan[] | undefined;
+};
+
+export type ExtractTextOptions = PdfCallOptions & {
+  readonly pages?: readonly number[] | undefined;
+  readonly startPage?: number | undefined;
+  readonly endPage?: number | undefined;
+  readonly includeSpans?: boolean | undefined;
+  readonly normalizeNfc?: boolean | undefined;
+};
+
+export type SearchTextOptions = PdfCallOptions & {
+  readonly query: string;
+  readonly pages?: readonly number[] | undefined;
+  readonly caseSensitive?: boolean | undefined;
+  readonly diacriticInsensitive?: boolean | undefined;
+  readonly wholeWord?: boolean | undefined;
+  readonly maxMatches?: number | undefined;
+};
+
+export type PdfSearchMatch = {
+  readonly pageIndex: number;
+  readonly matchIndex: number;
+  readonly snippet: string;
+  readonly rectsPt: readonly PdfRectPt[];
+};
+
+export type PdfTableCell = {
+  readonly row: number;
+  readonly col: number;
+  readonly rowSpan: number;
+  readonly colSpan: number;
+  readonly text: string;
+  readonly rectPt: PdfRectPt;
+};
+
+export type PdfTable = {
+  readonly pageIndex: number;
+  readonly bboxPt: PdfRectPt;
+  readonly rowCount: number;
+  readonly colCount: number;
+  readonly cells: readonly PdfTableCell[];
+  readonly markdown?: string | undefined;
+  readonly csv?: string | undefined;
+};
+
+export type ExtractTablesOptions = PdfCallOptions & {
+  readonly pages?: readonly number[] | undefined;
+  readonly includeMarkdown?: boolean | undefined;
+  readonly includeCsv?: boolean | undefined;
+  readonly csvFormulaGuard?: boolean | undefined;
+};
+
+export type PageRangeSpec =
+  | number
+  | { readonly from: number; readonly to: number };
+
+export type SplitPdfOptions = PdfCallOptions & {
+  readonly preserveOutline?: boolean | undefined;
+  readonly stripDangerousActions?: boolean | undefined;
+};
+
+export type MergePdfOptions = PdfCallOptions & {
+  readonly formConflictPolicy?: "rename" | "preserve" | "flatten" | undefined;
+  readonly bookmarkTitles?: readonly string[] | undefined;
+  readonly stripDangerousActions?: boolean | undefined;
+};
+
+export type AcroFormFieldKind =
+  | "text"
+  | "multilineText"
+  | "checkbox"
+  | "radio"
+  | "dropdown"
+  | "listbox";
+
+export type AcroFormField = {
+  readonly name: string;
+  readonly kind: AcroFormFieldKind;
+  readonly pageIndex: number;
+  readonly rectPt: PdfRectPt;
+  readonly required: boolean;
+  readonly readOnly: boolean;
+  readonly value: string | boolean | readonly string[] | null;
+  readonly options?: readonly string[] | undefined;
+  readonly maxLength?: number | undefined;
+};
+
+export type FormFieldValues = Readonly<
+  Record<string, string | boolean | readonly string[]>
+>;
+export type FontSource = Uint8Array | ArrayBuffer;
+export type FontLoader = (
+  fontName: string,
+  textSample: string,
+) => Promise<FontSource | null>;
+
+export type FillFormOptions = PdfCallOptions & {
+  readonly values: FormFieldValues;
+  readonly flatten?: boolean | undefined;
+  readonly fonts?: Readonly<Record<string, FontSource>> | undefined;
+  readonly fontLoader?: FontLoader | undefined;
+};
+
+export type PdfAnnotationRecord =
+  | {
+      readonly kind: "highlight" | "underline" | "strikeout";
+      readonly id: string;
+      readonly pageUid: string;
+      readonly pageIndex: number;
+      readonly rectsPt: readonly PdfRectPt[];
+      readonly color: string;
+      readonly opacity: number;
+    }
+  | {
+      readonly kind: "note";
+      readonly id: string;
+      readonly pageUid: string;
+      readonly pageIndex: number;
+      readonly pointPt: PdfPoint;
+      readonly content: string;
+      readonly author?: string | undefined;
+      readonly color: string;
+    }
+  | {
+      readonly kind: "freeText";
+      readonly id: string;
+      readonly pageUid: string;
+      readonly pageIndex: number;
+      readonly rectPt: PdfRectPt;
+      readonly text: string;
+      readonly fontSizePt: number;
+      readonly color: string;
+    }
+  | {
+      readonly kind: "ink";
+      readonly id: string;
+      readonly pageUid: string;
+      readonly pageIndex: number;
+      readonly strokes: readonly (readonly PdfPoint[])[];
+      readonly strokeWidthPt: number;
+      readonly color: string;
+      readonly opacity: number;
+    }
+  | {
+      readonly kind: "rect" | "ellipse" | "arrow" | "line";
+      readonly id: string;
+      readonly pageUid: string;
+      readonly pageIndex: number;
+      readonly startPt: PdfPoint;
+      readonly endPt: PdfPoint;
+      readonly strokeWidthPt: number;
+      readonly strokeColor: string;
+      readonly fillColor?: string | undefined;
+      readonly opacity: number;
+    }
+  | {
+      readonly kind: "stamp";
+      readonly id: string;
+      readonly pageUid: string;
+      readonly pageIndex: number;
+      readonly rectPt: PdfRectPt;
+      readonly label: string;
+      readonly color: string;
+    }
+  | {
+      readonly kind: "image" | "signature";
+      readonly id: string;
+      readonly pageUid: string;
+      readonly pageIndex: number;
+      readonly rectPt: PdfRectPt;
+      readonly imageBytes?: Uint8Array | undefined;
+      readonly strokes?: readonly (readonly PdfPoint[])[];
+      readonly signerName?: string | undefined;
+      readonly signedAtIso?: string | undefined;
+    }
+  | {
+      readonly kind: "measureDistance" | "measureArea";
+      readonly id: string;
+      readonly pageUid: string;
+      readonly pageIndex: number;
+      readonly pointsPt: readonly PdfPoint[];
+      readonly labelText: string;
+      readonly color: string;
+    };
+
+export type DigestSigner = (digestSha256: Uint8Array) => Promise<Uint8Array>;
+
+export type ApplyEditsOptions = PdfCallOptions & {
+  readonly annotations?: readonly PdfAnnotationRecord[] | undefined;
+  readonly formValues?: FormFieldValues | undefined;
+  readonly pageOrder?: readonly number[] | undefined;
+  readonly pageRotations?:
+    | Readonly<Record<number, PdfPageRotation>>
+    | undefined;
+  readonly flatten?: boolean | undefined;
+  readonly stripDangerousActions?: boolean | undefined;
+  readonly fonts?: Readonly<Record<string, FontSource>> | undefined;
+  readonly fontLoader?: FontLoader | undefined;
+  readonly signDigest?: DigestSigner | undefined;
+};
+
+export type PdfBlockSpec =
+  | {
+      readonly kind: "heading";
+      readonly level: 1 | 2 | 3 | 4;
+      readonly text: string;
+    }
+  | {
+      readonly kind: "paragraph";
+      readonly text: string;
+      readonly fontSizePt?: number | undefined;
+    }
+  | {
+      readonly kind: "keyValue";
+      readonly items: readonly {
+        readonly label: string;
+        readonly value: string;
+      }[];
+    }
+  | {
+      readonly kind: "table";
+      readonly headers: readonly string[];
+      readonly rows: readonly (readonly string[])[];
+      readonly repeatHeader?: boolean | undefined;
+    }
+  | {
+      readonly kind: "image";
+      readonly bytes: Uint8Array;
+      readonly widthPt: number;
+      readonly heightPt?: number | undefined;
+    }
+  | { readonly kind: "pageBreak" };
+
+export type GeneratePdfSpec = {
+  readonly title?: string | undefined;
+  readonly pageSize?:
+    | "A4"
+    | "Letter"
+    | { readonly widthPt: number; readonly heightPt: number }
+    | undefined;
+  readonly orientation?: "portrait" | "landscape" | undefined;
+  readonly marginsPt?:
+    | {
+        readonly top: number;
+        readonly right: number;
+        readonly bottom: number;
+        readonly left: number;
+      }
+    | undefined;
+  readonly headerText?: string | undefined;
+  readonly footerText?: string | undefined;
+  readonly blocks: readonly PdfBlockSpec[];
+  readonly fonts?: Readonly<Record<string, FontSource>> | undefined;
+  readonly fontLoader?: FontLoader | undefined;
+};
+
+export type PdfDocumentHandle = {
+  readonly id: string;
+  readonly pageCount: number;
+  inspect(options?: PdfCallOptions): Promise<PdfInspection>;
+  extractOutline(options?: PdfCallOptions): Promise<readonly PdfOutlineNode[]>;
+  extractText(options?: ExtractTextOptions): Promise<readonly PdfPageText[]>;
+  search(options: SearchTextOptions): Promise<readonly PdfSearchMatch[]>;
+  extractTables(options?: ExtractTablesOptions): Promise<readonly PdfTable[]>;
+  getFormFields(options?: PdfCallOptions): Promise<readonly AcroFormField[]>;
+  fillForm(options: FillFormOptions): Promise<Uint8Array>;
+  applyEditsAndExport(options: ApplyEditsOptions): Promise<Uint8Array>;
+  dispose(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+};

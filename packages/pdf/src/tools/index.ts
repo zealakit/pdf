@@ -1,0 +1,553 @@
+import {
+  extractOutline,
+  extractTables,
+  extractText,
+  fillForm,
+  generatePdf,
+  getFormFields,
+  inspectPdf,
+  mergePdfs,
+  searchText,
+  splitPdf,
+} from "../api.js";
+import {
+  PdfError,
+  type FormFieldValues,
+  type GeneratePdfSpec,
+  type PageRangeSpec,
+  type PdfDomain,
+  type PdfErrorCode,
+} from "../types.js";
+import {
+  PDF_TOOL_DEFINITIONS,
+  type JsonSchema,
+  type PdfToolDefinition,
+} from "./schemas.js";
+
+export { PDF_TOOL_DEFINITIONS, type JsonSchema, type PdfToolDefinition };
+
+export type PdfToolHost = {
+  readonly getBytes: (ref: string) => Promise<Uint8Array>;
+  readonly putBytes: (bytes: Uint8Array, mimeType: string) => Promise<string>;
+};
+
+export type PdfToolPolicy = {
+  readonly maxPagesPerExtract?: number | undefined;
+  readonly maxTextChars?: number | undefined;
+  readonly maxInlineBase64Bytes?: number | undefined;
+  readonly maxInputBytes?: number | undefined;
+};
+
+export type PdfToolResult =
+  | { readonly ok: true; readonly data: unknown }
+  | {
+      readonly ok: false;
+      readonly error: {
+        readonly code: PdfErrorCode;
+        readonly domain: PdfDomain;
+        readonly recoverable: boolean;
+        readonly message: string;
+        readonly details?: Readonly<Record<string, unknown>> | undefined;
+      };
+    };
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function sanitizeNullProto(val: unknown, depth = 0): unknown {
+  if (depth > 16) {
+    throw new PdfError(
+      "PDF1006_INVALID_TOOL_ARGS",
+      "runtime",
+      "Tool argument nesting exceeds max depth (16).",
+      true,
+    );
+  }
+  if (val === null || typeof val !== "object") {
+    return val;
+  }
+  if (Array.isArray(val)) {
+    return val.map((item) => sanitizeNullProto(item, depth + 1));
+  }
+  const clean = Object.create(null) as Record<string, unknown>;
+  for (const key of Object.keys(val)) {
+    if (FORBIDDEN_KEYS.has(key)) {
+      throw new PdfError(
+        "PDF1006_INVALID_TOOL_ARGS",
+        "runtime",
+        `Forbidden property key "${key}" in tool arguments.`,
+        true,
+        { key },
+      );
+    }
+    clean[key] = sanitizeNullProto(
+      (val as Record<string, unknown>)[key],
+      depth + 1,
+    );
+  }
+  return clean;
+}
+
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function validateSpecUrls(val: unknown): void {
+  if (val === null || typeof val !== "object") {
+    return;
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      validateSpecUrls(item);
+    }
+    return;
+  }
+  const rec = val as Record<string, unknown>;
+  for (const [k, v] of Object.entries(rec)) {
+    if (
+      (k === "href" || k === "url") &&
+      typeof v === "string" &&
+      !isSafeHttpUrl(v)
+    ) {
+      throw new PdfError(
+        "PDF4004_GENERATE_SPEC_INVALID",
+        "manipulate",
+        `Unsafe or invalid URL in generatePdf spec: ${k}`,
+        true,
+        { field: k },
+      );
+    }
+    validateSpecUrls(v);
+  }
+}
+
+function toBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.byteLength,
+    ).toString("base64");
+  }
+  let bin = "";
+  for (const b of bytes) {
+    bin += String.fromCharCode(b);
+  }
+  return btoa(bin);
+}
+
+export function createPdfToolExecutor(
+  host: PdfToolHost,
+  policy?: PdfToolPolicy,
+) {
+  const maxPagesPerExtract = policy?.maxPagesPerExtract ?? 10;
+  const maxTextChars = policy?.maxTextChars ?? 100_000;
+  const maxInlineBase64Bytes = policy?.maxInlineBase64Bytes ?? 262_144;
+  const limits =
+    policy?.maxInputBytes !== undefined
+      ? { maxInputBytes: policy.maxInputBytes }
+      : undefined;
+
+  return async function executePdfTool(
+    toolName: string,
+    rawArgs: unknown,
+  ): Promise<PdfToolResult> {
+    try {
+      const args = sanitizeNullProto(rawArgs) as Record<string, unknown>;
+      if (args === null || typeof args !== "object" || Array.isArray(args)) {
+        throw new PdfError(
+          "PDF1006_INVALID_TOOL_ARGS",
+          "runtime",
+          "Tool arguments must be a JSON object.",
+          true,
+        );
+      }
+
+      switch (toolName) {
+        case "pdf_inspect": {
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const data = await inspectPdf(bytes, { password, limits });
+          return { ok: true, data };
+        }
+        case "pdf_extract_outline": {
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const outline = await extractOutline(bytes, { password, limits });
+          return { ok: true, data: { outline } };
+        }
+        case "pdf_extract_text": {
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const insp = await inspectPdf(bytes, { password, limits });
+          const reqPages = Array.isArray(args["pages"])
+            ? (args["pages"] as number[])
+            : undefined;
+          const startPage =
+            typeof args["startPage"] === "number" ? args["startPage"] : 0;
+          const endPage =
+            typeof args["endPage"] === "number"
+              ? args["endPage"]
+              : Math.min(
+                  insp.pageCount - 1,
+                  startPage + maxPagesPerExtract - 1,
+                );
+
+          let boundedPages: number[];
+          let nextPageIndex: number | null = null;
+          let truncated = false;
+
+          if (reqPages !== undefined) {
+            if (reqPages.length > maxPagesPerExtract) {
+              boundedPages = reqPages.slice(0, maxPagesPerExtract);
+              truncated = true;
+              nextPageIndex = reqPages[maxPagesPerExtract] ?? null;
+            } else {
+              boundedPages = reqPages;
+            }
+          } else {
+            const clampedEnd = Math.min(
+              endPage,
+              startPage + maxPagesPerExtract - 1,
+              Math.max(0, insp.pageCount - 1),
+            );
+            boundedPages = [];
+            for (let p = startPage; p <= clampedEnd; p++) {
+              boundedPages.push(p);
+            }
+            if (clampedEnd + 1 < insp.pageCount) {
+              truncated = true;
+              nextPageIndex = clampedEnd + 1;
+            }
+          }
+
+          const extracted = await extractText(bytes, {
+            password,
+            limits,
+            pages: boundedPages,
+          });
+
+          let totalChars = 0;
+          const outPages: {
+            readonly pageIndex: number;
+            readonly text: string;
+          }[] = [];
+          for (const p of extracted) {
+            const remaining = maxTextChars - totalChars;
+            if (remaining <= 0) {
+              truncated = true;
+              nextPageIndex = p.pageIndex;
+              break;
+            }
+            if (p.text.length > remaining) {
+              outPages.push({
+                pageIndex: p.pageIndex,
+                text: p.text.slice(0, remaining),
+              });
+              totalChars += remaining;
+              truncated = true;
+              nextPageIndex =
+                p.pageIndex + 1 < insp.pageCount ? p.pageIndex + 1 : null;
+              break;
+            }
+            outPages.push({ pageIndex: p.pageIndex, text: p.text });
+            totalChars += p.text.length;
+          }
+
+          return {
+            ok: true,
+            data: { pages: outPages, truncated, nextPageIndex },
+          };
+        }
+        case "pdf_extract_tables": {
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const reqPages = Array.isArray(args["pages"])
+            ? (args["pages"] as number[])
+            : undefined;
+          const boundedPages = reqPages?.slice(0, maxPagesPerExtract);
+          const truncated =
+            reqPages !== undefined && reqPages.length > maxPagesPerExtract;
+          const nextPageIndex =
+            truncated && reqPages
+              ? (reqPages[maxPagesPerExtract] ?? null)
+              : null;
+          const fmt = args["format"] as "json" | "markdown" | "csv" | undefined;
+          const tables = await extractTables(bytes, {
+            password,
+            limits,
+            pages: boundedPages,
+            includeMarkdown: fmt === undefined || fmt === "markdown",
+            includeCsv: fmt === undefined || fmt === "csv",
+          });
+          return { ok: true, data: { tables, truncated, nextPageIndex } };
+        }
+        case "pdf_search": {
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const matches = await searchText(bytes, {
+            password,
+            limits,
+            query: String(args["query"] ?? ""),
+            pages: Array.isArray(args["pages"])
+              ? (args["pages"] as number[])
+              : undefined,
+            caseSensitive:
+              typeof args["caseSensitive"] === "boolean"
+                ? args["caseSensitive"]
+                : undefined,
+            diacriticInsensitive:
+              typeof args["diacriticInsensitive"] === "boolean"
+                ? args["diacriticInsensitive"]
+                : undefined,
+            maxMatches:
+              typeof args["maxMatches"] === "number"
+                ? args["maxMatches"]
+                : undefined,
+          });
+          return { ok: true, data: { matches } };
+        }
+        case "pdf_render_pages": {
+          const pages = Array.isArray(args["pages"])
+            ? (args["pages"] as number[])
+            : [];
+          if (pages.length < 1 || pages.length > 5) {
+            throw new PdfError(
+              "PDF1006_INVALID_TOOL_ARGS",
+              "runtime",
+              "pdf_render_pages requires 1 to 5 page indices.",
+              true,
+            );
+          }
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const format =
+            (args["format"] as "webp" | "jpeg" | "png" | undefined) ?? "webp";
+          const maxDimension =
+            typeof args["maxDimension"] === "number"
+              ? args["maxDimension"]
+              : 1024;
+          const includeBase64 = args["includeBase64"] === true;
+
+          const { renderPage } = await import("../render/index.js");
+          const rendered: unknown[] = [];
+          for (const pageIndex of pages) {
+            const res = await renderPage(bytes, pageIndex, {
+              password,
+              limits,
+              format,
+              maxDimension,
+            });
+            if (res.format === "raw-rgba") {
+              continue;
+            }
+            const outputRef = await host.putBytes(res.data, res.mimeType);
+            const includeInline =
+              includeBase64 && res.data.byteLength <= maxInlineBase64Bytes;
+            rendered.push({
+              pageIndex: res.pageIndex,
+              widthPx: res.widthPx,
+              heightPx: res.heightPx,
+              mimeType: res.mimeType,
+              byteLength: res.data.byteLength,
+              outputRef,
+              ...(includeInline ? { base64: toBase64(res.data) } : {}),
+            });
+          }
+          return { ok: true, data: { pages: rendered } };
+        }
+        case "pdf_split": {
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const ranges = args["ranges"] as readonly PageRangeSpec[];
+          const outBytes = await splitPdf(bytes, ranges, {
+            password,
+            limits,
+            preserveOutline:
+              typeof args["preserveOutline"] === "boolean"
+                ? args["preserveOutline"]
+                : undefined,
+          });
+          const insp = await inspectPdf(outBytes);
+          const outputRef = await host.putBytes(outBytes, "application/pdf");
+          return {
+            ok: true,
+            data: {
+              outputRef,
+              pageCount: insp.pageCount,
+              byteLength: outBytes.byteLength,
+            },
+          };
+        }
+        case "pdf_merge": {
+          const refs = Array.isArray(args["fileRefs"])
+            ? (args["fileRefs"] as string[])
+            : [];
+          if (refs.length < 2 || refs.length > 32) {
+            throw new PdfError(
+              "PDF1006_INVALID_TOOL_ARGS",
+              "runtime",
+              "pdf_merge requires 2 to 32 fileRefs.",
+              true,
+            );
+          }
+          const inputs = await Promise.all(refs.map((r) => host.getBytes(r)));
+          const outBytes = await mergePdfs(inputs, {
+            limits,
+            formConflictPolicy: args["formConflictPolicy"] as
+              | "rename"
+              | "preserve"
+              | "flatten"
+              | undefined,
+          });
+          const insp = await inspectPdf(outBytes);
+          const outputRef = await host.putBytes(outBytes, "application/pdf");
+          return {
+            ok: true,
+            data: {
+              outputRef,
+              pageCount: insp.pageCount,
+              byteLength: outBytes.byteLength,
+            },
+          };
+        }
+        case "pdf_get_form_fields": {
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const fields = await getFormFields(bytes, { password, limits });
+          return { ok: true, data: { fields } };
+        }
+        case "pdf_fill_form": {
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const outBytes = await fillForm(bytes, {
+            password,
+            limits,
+            values: args["values"] as FormFieldValues,
+            flatten:
+              typeof args["flatten"] === "boolean"
+                ? args["flatten"]
+                : undefined,
+          });
+          const outputRef = await host.putBytes(outBytes, "application/pdf");
+          return {
+            ok: true,
+            data: { outputRef, byteLength: outBytes.byteLength },
+          };
+        }
+        case "pdf_generate": {
+          const spec = args["spec"] as GeneratePdfSpec | undefined;
+          if (
+            spec === undefined ||
+            !Array.isArray(spec.blocks) ||
+            spec.blocks.length > 5000
+          ) {
+            throw new PdfError(
+              "PDF4004_GENERATE_SPEC_INVALID",
+              "manipulate",
+              "Invalid generatePdf spec.",
+              true,
+            );
+          }
+          validateSpecUrls(spec);
+          const outBytes = await generatePdf(spec);
+          const insp = await inspectPdf(outBytes);
+          const outputRef = await host.putBytes(outBytes, "application/pdf");
+          return {
+            ok: true,
+            data: {
+              outputRef,
+              pageCount: insp.pageCount,
+              byteLength: outBytes.byteLength,
+            },
+          };
+        }
+        default:
+          throw new PdfError(
+            "PDF1006_INVALID_TOOL_ARGS",
+            "runtime",
+            `Unknown PDF tool: ${toolName}`,
+            true,
+          );
+      }
+    } catch (err) {
+      if (err instanceof PdfError) {
+        return {
+          ok: false,
+          error: {
+            code: err.code,
+            domain: err.domain,
+            recoverable: err.recoverable,
+            message: err.message,
+            details: err.details,
+          },
+        };
+      }
+      return {
+        ok: false,
+        error: {
+          code: "PDF1004_WASM_TRAP",
+          domain: "runtime",
+          recoverable: false,
+          message: err instanceof Error ? err.message : String(err),
+        },
+      };
+    }
+  };
+}
+
+export function toGeminiTools(
+  defs: readonly PdfToolDefinition[] = PDF_TOOL_DEFINITIONS,
+) {
+  return defs.map((t) => ({
+    name: t.name,
+    description: t.description,
+    parametersJsonSchema: t.inputSchema,
+  }));
+}
+
+export function toOpenAiTools(
+  defs: readonly PdfToolDefinition[] = PDF_TOOL_DEFINITIONS,
+) {
+  return defs.map((t) => ({
+    type: "function" as const,
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: t.inputSchema,
+    },
+  }));
+}
+
+export function toAnthropicTools(
+  defs: readonly PdfToolDefinition[] = PDF_TOOL_DEFINITIONS,
+) {
+  return defs.map((t) => ({
+    name: t.name,
+    description: t.description,
+    input_schema: t.inputSchema,
+  }));
+}
+
+export function toMcpTools(
+  defs: readonly PdfToolDefinition[] = PDF_TOOL_DEFINITIONS,
+) {
+  return defs.map((t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: t.inputSchema,
+  }));
+}

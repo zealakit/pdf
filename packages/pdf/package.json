@@ -1,0 +1,72 @@
+{
+  "name": "@zealakit/pdf",
+  "version": "1.0.0-beta.1",
+  "private": false,
+  "type": "module",
+  "sideEffects": false,
+  "description": "High-performance Rust/Wasm PDF core and modular renderer for browsers, Node, Bun, Edge, and AI agents.",
+  "author": "nqhed - Huy Ed. Nguyen",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zealakit/pdf.git",
+    "directory": "packages/pdf"
+  },
+  "homepage": "https://github.com/zealakit/pdf#readme",
+  "bugs": {
+    "url": "https://github.com/zealakit/pdf/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist",
+    "wasm",
+    "README.md",
+    "LICENSE"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "browser": "./dist/browser/index.js",
+      "node": "./dist/node/index.js",
+      "bun": "./dist/node/index.js",
+      "default": "./dist/index.js"
+    },
+    "./render": {
+      "types": "./dist/render/index.d.ts",
+      "browser": "./dist/render/browser.js",
+      "node": "./dist/render/node.js",
+      "bun": "./dist/render/node.js",
+      "default": "./dist/render/index.js"
+    },
+    "./tools": {
+      "types": "./dist/tools/index.d.ts",
+      "import": "./dist/tools/index.js",
+      "default": "./dist/tools/index.js"
+    },
+    "./worker": {
+      "types": "./dist/worker/index.d.ts",
+      "browser": "./dist/worker/browser-worker.js",
+      "node": "./dist/worker/node-worker.js",
+      "bun": "./dist/worker/node-worker.js",
+      "default": "./dist/worker/browser-worker.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {},
+  "peerDependencies": {},
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm build && node --test tests/*.test.ts",
+    "clean": "rm -rf dist",
+    "prepack": "pnpm run build"
+  }
+}

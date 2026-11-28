@@ -1,0 +1,217 @@
+export type JsonSchema = Readonly<Record<string, unknown>>;
+
+export type PdfToolDefinition = {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: JsonSchema;
+};
+
+export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
+  {
+    name: "pdf_inspect",
+    description:
+      "Inspect PDF metadata, page dimensions, encryption/permissions, form presence, and scanned-page heuristics.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        password: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "pdf_extract_outline",
+    description: "Extract hierarchical table-of-contents bookmarks from a PDF.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        password: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "pdf_extract_text",
+    description:
+      "Extract reading-order text from bounded PDF page ranges with automatic token truncation.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        pages: {
+          type: "array",
+          items: { type: "integer", minimum: 0 },
+          maxItems: 10,
+        },
+        startPage: { type: "integer", minimum: 0 },
+        endPage: { type: "integer", minimum: 0 },
+        password: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "pdf_extract_tables",
+    description:
+      "Extract structured tables from PDF pages as JSON, Markdown, or formula-safe CSV.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        pages: {
+          type: "array",
+          items: { type: "integer", minimum: 0 },
+          maxItems: 10,
+        },
+        format: { type: "string", enum: ["json", "markdown", "csv"] },
+        password: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "pdf_search",
+    description:
+      "Search PDF pages with optional case and Vietnamese diacritic insensitivity.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef", "query"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        query: { type: "string", minLength: 1 },
+        pages: { type: "array", items: { type: "integer", minimum: 0 } },
+        caseSensitive: { type: "boolean" },
+        diacriticInsensitive: { type: "boolean" },
+        maxMatches: { type: "integer", minimum: 1, maximum: 200 },
+        password: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "pdf_render_pages",
+    description:
+      "Render 1 to 5 PDF pages to WebP, JPEG, or PNG images for multimodal inspection.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef", "pages"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        pages: {
+          type: "array",
+          items: { type: "integer", minimum: 0 },
+          minItems: 1,
+          maxItems: 5,
+        },
+        maxDimension: { type: "integer", minimum: 256, maximum: 2048 },
+        format: { type: "string", enum: ["webp", "jpeg", "png"] },
+        includeBase64: { type: "boolean" },
+        password: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "pdf_split",
+    description:
+      "Split selected pages or ranges into a clean garbage-collected PDF.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef", "ranges"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        ranges: {
+          type: "array",
+          minItems: 1,
+          items: {
+            anyOf: [
+              { type: "integer", minimum: 0 },
+              {
+                type: "object",
+                additionalProperties: false,
+                required: ["from", "to"],
+                properties: {
+                  from: { type: "integer", minimum: 0 },
+                  to: { type: "integer", minimum: 0 },
+                },
+              },
+            ],
+          },
+        },
+        preserveOutline: { type: "boolean" },
+        password: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "pdf_merge",
+    description:
+      "Merge 2 to 32 PDFs in order with AcroForm conflict resolution.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRefs"],
+      properties: {
+        fileRefs: {
+          type: "array",
+          items: { type: "string", minLength: 1 },
+          minItems: 2,
+          maxItems: 32,
+        },
+        formConflictPolicy: {
+          type: "string",
+          enum: ["rename", "preserve", "flatten"],
+        },
+      },
+    },
+  },
+  {
+    name: "pdf_get_form_fields",
+    description:
+      "List AcroForm fields, kinds, coordinates, options, and current values.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        password: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "pdf_fill_form",
+    description: "Fill AcroForm fields and regenerate appearance streams.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef", "values"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        values: { type: "object", additionalProperties: true },
+        flatten: { type: "boolean" },
+        password: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "pdf_generate",
+    description:
+      "Generate a clean paginated PDF report from structured blocks.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["spec"],
+      properties: {
+        spec: { type: "object", additionalProperties: true },
+      },
+    },
+  },
+];

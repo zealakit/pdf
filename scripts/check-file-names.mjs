@@ -14,6 +14,10 @@ const EXEMPT_FILES = new Set([
   "AGENTS.md",
   "CLAUDE.md",
   "SKILL.md",
+  "vite.config.ts",
+  "next.config.ts",
+  "svelte.config.js",
+  "next-env.d.ts",
 ]);
 const SKIP_DIRS = new Set([
   "node_modules",

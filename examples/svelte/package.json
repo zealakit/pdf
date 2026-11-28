@@ -1,0 +1,22 @@
+{
+  "name": "@zealakit/pdf-svelte-example",
+  "version": "1.0.0-beta.1",
+  "private": true,
+  "type": "module",
+  "author": "nqhed - Huy Ed. Nguyen",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "svelte-check --tsconfig ./tsconfig.json && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@zealakit/pdf-svelte": "workspace:*",
+    "svelte": "^5.19.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "svelte-check": "^4.1.0",
+    "vite": "^7.1.12"
+  }
+}

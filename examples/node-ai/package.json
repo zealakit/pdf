@@ -1,14 +1,15 @@
 {
-  "name": "@zealakit/pdf-example-browser-viewer",
+  "name": "@zealakit/pdf-node-ai-example",
   "version": "1.0.0-beta.1",
   "private": true,
   "type": "module",
   "author": "nqhed - Huy Ed. Nguyen",
   "license": "MIT",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "build": "tsc --noEmit",
+    "start": "node --experimental-strip-types src/main.ts"
   },
   "dependencies": {
-    "@zealakit/pdf-vanilla": "workspace:*"
+    "@zealakit/pdf": "workspace:*"
   }
 }

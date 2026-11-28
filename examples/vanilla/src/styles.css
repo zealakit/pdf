@@ -1,0 +1,30 @@
+body {
+  font-family: system-ui, sans-serif;
+  margin: 2rem auto;
+  max-width: 720px;
+  color: #111827;
+}
+[data-slot="pdf-root"] {
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  overflow: hidden;
+}
+[data-slot="pdf-toolbar"] {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  background: #f3f4f6;
+  border-bottom: 1px solid #d1d5db;
+}
+[data-slot="pdf-viewport"] {
+  padding: 1.5rem;
+  background: #e5e7eb;
+  min-height: 260px;
+}
+[data-slot="pdf-page"] {
+  background: #ffffff;
+  padding: 2rem;
+  border-radius: 4px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}

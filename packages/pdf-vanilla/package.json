@@ -1,0 +1,56 @@
+{
+  "name": "@zealakit/pdf-vanilla",
+  "version": "1.0.0-beta.1",
+  "private": false,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Zero-style programmatic Vanilla DOM adapter for @zealakit/pdf.",
+  "author": "nqhed - Huy Ed. Nguyen",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zealakit/pdf.git",
+    "directory": "packages/pdf-vanilla"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "@zealakit/pdf": "^1.0.0-beta.1",
+    "@zealakit/ui-engine": "^1.0.0-beta.1"
+  },
+  "devDependencies": {
+    "@zealakit/pdf": "workspace:*",
+    "@zealakit/pdf-conformance": "workspace:*",
+    "@zealakit/pdf-ui-core": "workspace:*",
+    "@zealakit/ui-engine": "link:../../../../../starup-projects/ui-engine",
+    "happy-dom": "^21.0.4"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node ../../scripts/vendor-core.mjs packages/pdf-vanilla",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+    "test": "pnpm build && node --import ./tests/setup.ts --test tests/*.test.ts",
+    "clean": "rm -rf dist",
+    "prepack": "pnpm run build"
+  }
+}

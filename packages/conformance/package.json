@@ -1,0 +1,27 @@
+{
+  "name": "@zealakit/pdf-conformance",
+  "version": "1.0.0-beta.1",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Shared behavioral conformance suite for all @zealakit/pdf-* UI framework adapters.",
+  "author": "nqhed - Huy Ed. Nguyen",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist"
+  }
+}

@@ -191,7 +191,27 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  packages/conformance: {}
+
   packages/pdf: {}
+
+  packages/pdf-vanilla:
+    devDependencies:
+      '@zealakit/pdf':
+        specifier: workspace:*
+        version: link:../pdf
+      '@zealakit/pdf-conformance':
+        specifier: workspace:*
+        version: link:../conformance
+      '@zealakit/pdf-ui-core':
+        specifier: workspace:*
+        version: link:../ui-core
+      '@zealakit/ui-engine':
+        specifier: link:../../../../../starup-projects/ui-engine
+        version: link:../../../../../starup-projects/ui-engine
+      happy-dom:
+        specifier: ^21.0.4
+        version: 21.0.4
 
   packages/ui-core:
     dependencies:

@@ -32,7 +32,9 @@ export type PdfErrorCode =
   | "PDF4004_GENERATE_SPEC_INVALID"
   | "PDF5001_RENDER_FAILED"
   | "PDF5002_CANVAS_AREA_EXCEEDED"
-  | "PDF5003_FONT_LOAD_FAILED";
+  | "PDF5003_FONT_LOAD_FAILED"
+  | "PDF6001_MISSING_CONTEXT"
+  | "PDF6002_INVALID_AS_CHILD";
 
 export type PdfErrorDetails = Readonly<Record<string, unknown>>;
 

@@ -38,6 +38,7 @@ export async function runPdfConformanceSuite(
     root.dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
     );
+    await new Promise((r) => setTimeout(r, 0));
     const afterPage = Number(root.getAttribute("data-current-page") ?? "0");
     assert.equal(afterPage, beforePage + 1);
   } finally {

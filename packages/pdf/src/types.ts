@@ -30,6 +30,10 @@ export type PdfErrorCode =
   | "PDF4002_INVALID_FIELD_VALUE"
   | "PDF4003_FONT_MISSING_GLYPH"
   | "PDF4004_GENERATE_SPEC_INVALID"
+  | "PDF4005_INCREMENTAL_REDACTION_UNSUPPORTED"
+  | "PDF4006_INCREMENTAL_SAVE_UNSUPPORTED"
+  | "PDF4007_DOM_UNAVAILABLE"
+  | "PDF4008_ASSET_LOAD_FAILED"
   | "PDF5001_RENDER_FAILED"
   | "PDF5002_CANVAS_AREA_EXCEEDED"
   | "PDF5003_FONT_LOAD_FAILED"
@@ -154,6 +158,8 @@ export type PdfInspection = {
   readonly hasAcroForm: boolean;
   readonly hasXfa: boolean;
   readonly hasOutline: boolean;
+  readonly hasDigitalSignatures: boolean;
+  readonly existingAnnotationCount: number;
   readonly metadata: PdfMetadata;
   readonly pages: readonly PdfPageHeuristic[];
   readonly byteLength: number;
@@ -368,13 +374,56 @@ export type PdfAnnotationRecord =
 
 export type DigestSigner = (digestSha256: Uint8Array) => Promise<Uint8Array>;
 
+export type PdfSaveMode = "auto" | "rewrite" | "incremental";
+
+export type PdfPageImageInfo = {
+  readonly imageId: string;
+  readonly pageIndex: number;
+  readonly name: string;
+  readonly rectPt: PdfRectPt;
+  readonly widthPx: number;
+  readonly heightPx: number;
+  readonly colorSpace: string;
+  readonly bitsPerComponent: number;
+};
+
+export type PdfImageReplacement = {
+  readonly pageIndex: number;
+  readonly targetImageId?: string | undefined;
+  readonly rectPt?: PdfRectPt | undefined;
+  readonly imageBytes: Uint8Array;
+  readonly mimeType?: "image/png" | "image/jpeg" | "image/webp" | undefined;
+};
+
+export type PdfRedactionSpec = {
+  readonly pageIndex: number;
+  readonly rectsPt: readonly PdfRectPt[];
+  readonly fillColor?: string | undefined;
+  readonly overlayText?: string | undefined;
+};
+
+export type PdfContentPatch = {
+  readonly pageIndex: number;
+  readonly rectPt: PdfRectPt;
+  readonly backgroundColor?: string | undefined;
+  readonly replacementText?: string | undefined;
+  readonly fontSizePt?: number | undefined;
+  readonly color?: string | undefined;
+};
+
 export type ApplyEditsOptions = PdfCallOptions & {
   readonly annotations?: readonly PdfAnnotationRecord[] | undefined;
+  readonly deleteAnnotationIds?: readonly string[] | undefined;
+  readonly imageReplacements?: readonly PdfImageReplacement[] | undefined;
+  readonly metadata?: Partial<PdfMetadata> | undefined;
+  readonly redactions?: readonly PdfRedactionSpec[] | undefined;
+  readonly contentPatches?: readonly PdfContentPatch[] | undefined;
   readonly formValues?: FormFieldValues | undefined;
   readonly pageOrder?: readonly number[] | undefined;
   readonly pageRotations?:
     | Readonly<Record<number, PdfPageRotation>>
     | undefined;
+  readonly saveMode?: PdfSaveMode | undefined;
   readonly flatten?: boolean | undefined;
   readonly stripDangerousActions?: boolean | undefined;
   readonly fonts?: Readonly<Record<string, FontSource>> | undefined;
@@ -446,6 +495,16 @@ export type PdfDocumentHandle = {
   search(options: SearchTextOptions): Promise<readonly PdfSearchMatch[]>;
   extractTables(options?: ExtractTablesOptions): Promise<readonly PdfTable[]>;
   getFormFields(options?: PdfCallOptions): Promise<readonly AcroFormField[]>;
+  getAnnotations(
+    options?: PdfCallOptions & {
+      readonly pages?: readonly number[] | undefined;
+    },
+  ): Promise<readonly PdfAnnotationRecord[]>;
+  getPageImages(
+    options?: PdfCallOptions & {
+      readonly pages?: readonly number[] | undefined;
+    },
+  ): Promise<readonly PdfPageImageInfo[]>;
   fillForm(options: FillFormOptions): Promise<Uint8Array>;
   applyEditsAndExport(options: ApplyEditsOptions): Promise<Uint8Array>;
   dispose(): Promise<void>;

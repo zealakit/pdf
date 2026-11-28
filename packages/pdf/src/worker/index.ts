@@ -56,6 +56,18 @@ export async function dispatchWorkerOp(
       return callCoreHandleJson("pdf_extract_outline", p["handleId"] as number);
     case "getFields":
       return callCoreHandleJson("pdf_get_fields", p["handleId"] as number);
+    case "getAnnotations":
+      return callCoreHandleOptsJson(
+        "pdf_get_annotations",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
+    case "getPageImages":
+      return callCoreHandleOptsJson(
+        "pdf_get_page_images",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
     case "extractText":
       return callCoreHandleOptsJson(
         "pdf_extract_text",

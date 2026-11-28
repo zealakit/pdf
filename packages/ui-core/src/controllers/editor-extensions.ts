@@ -1,7 +1,7 @@
 import { createDragSession } from "@zealakit/ui-engine/drag";
 import { isImeComposing, matchShortcut } from "@zealakit/ui-engine/keyboard";
 import { isPrimaryPointer } from "@zealakit/ui-engine/pointer";
-import type { PdfAnnotationRecord } from "@zealakit/pdf";
+import type { PdfAnnotationRecord, PdfRedactionSpec } from "@zealakit/pdf";
 
 import { createSubscribableStore, type SubscribableStore } from "../store.js";
 
@@ -10,7 +10,8 @@ export type PdfEditorTool =
   | "highlight"
   | "ink"
   | "note"
-  | "signature";
+  | "signature"
+  | "redact";
 
 export type PdfSignaturePlacement = {
   readonly id: string;
@@ -26,6 +27,8 @@ export type PdfEditorState = {
   readonly activeTool: PdfEditorTool;
   readonly formValues: Readonly<Record<string, string | boolean>>;
   readonly annotations: readonly PdfAnnotationRecord[];
+  readonly deletedAnnotationIds: readonly string[];
+  readonly redactions: readonly PdfRedactionSpec[];
   readonly signatures: readonly PdfSignaturePlacement[];
   readonly canUndo: boolean;
   readonly canRedo: boolean;
@@ -35,7 +38,13 @@ export type PdfEditorExtensions = {
   readonly store: SubscribableStore<PdfEditorState>;
   readonly setTool: (tool: PdfEditorTool) => void;
   readonly setFormField: (name: string, value: string | boolean) => void;
+  readonly hydrateAnnotations: (
+    existing: readonly PdfAnnotationRecord[],
+  ) => void;
   readonly addAnnotation: (ann: PdfAnnotationRecord) => void;
+  readonly updateAnnotation: (ann: PdfAnnotationRecord) => void;
+  readonly deleteAnnotation: (annotationId: string) => void;
+  readonly addRedaction: (redaction: PdfRedactionSpec) => void;
   readonly addSignature: (sig: PdfSignaturePlacement) => void;
   readonly bindSignatureDrag: (
     el: HTMLElement,
@@ -49,13 +58,19 @@ export type PdfEditorExtensions = {
 
 type SnapshotPayload = Pick<
   PdfEditorState,
-  "formValues" | "annotations" | "signatures"
+  | "formValues"
+  | "annotations"
+  | "deletedAnnotationIds"
+  | "redactions"
+  | "signatures"
 >;
 
 export function createPdfEditorExtensions(): PdfEditorExtensions {
   const initialSnapshot: SnapshotPayload = {
     formValues: {},
     annotations: [],
+    deletedAnnotationIds: [],
+    redactions: [],
     signatures: [],
   };
   const past: SnapshotPayload[] = [];
@@ -73,6 +88,8 @@ export function createPdfEditorExtensions(): PdfEditorExtensions {
     past.push({
       formValues: cur.formValues,
       annotations: cur.annotations,
+      deletedAnnotationIds: cur.deletedAnnotationIds,
+      redactions: cur.redactions,
       signatures: cur.signatures,
     });
     future.length = 0;
@@ -91,6 +108,8 @@ export function createPdfEditorExtensions(): PdfEditorExtensions {
     future.push({
       formValues: cur.formValues,
       annotations: cur.annotations,
+      deletedAnnotationIds: cur.deletedAnnotationIds,
+      redactions: cur.redactions,
       signatures: cur.signatures,
     });
     store.setState((s) => ({
@@ -108,6 +127,8 @@ export function createPdfEditorExtensions(): PdfEditorExtensions {
     past.push({
       formValues: cur.formValues,
       annotations: cur.annotations,
+      deletedAnnotationIds: cur.deletedAnnotationIds,
+      redactions: cur.redactions,
       signatures: cur.signatures,
     });
     store.setState((s) => ({
@@ -128,14 +149,59 @@ export function createPdfEditorExtensions(): PdfEditorExtensions {
       commit({
         formValues: { ...cur.formValues, [name]: value },
         annotations: cur.annotations,
+        deletedAnnotationIds: cur.deletedAnnotationIds,
+        redactions: cur.redactions,
         signatures: cur.signatures,
       });
+    },
+    hydrateAnnotations(existing) {
+      store.setState((s) => ({
+        ...s,
+        annotations: [...existing],
+        deletedAnnotationIds: [],
+      }));
     },
     addAnnotation(ann) {
       const cur = store.getSnapshot();
       commit({
         formValues: cur.formValues,
         annotations: [...cur.annotations, ann],
+        deletedAnnotationIds: cur.deletedAnnotationIds,
+        redactions: cur.redactions,
+        signatures: cur.signatures,
+      });
+    },
+    updateAnnotation(ann) {
+      const cur = store.getSnapshot();
+      commit({
+        formValues: cur.formValues,
+        annotations: cur.annotations.map((item) =>
+          item.id === ann.id ? ann : item,
+        ),
+        deletedAnnotationIds: cur.deletedAnnotationIds,
+        redactions: cur.redactions,
+        signatures: cur.signatures,
+      });
+    },
+    deleteAnnotation(annotationId) {
+      const cur = store.getSnapshot();
+      commit({
+        formValues: cur.formValues,
+        annotations: cur.annotations.filter((item) => item.id !== annotationId),
+        deletedAnnotationIds: cur.deletedAnnotationIds.includes(annotationId)
+          ? cur.deletedAnnotationIds
+          : [...cur.deletedAnnotationIds, annotationId],
+        redactions: cur.redactions,
+        signatures: cur.signatures,
+      });
+    },
+    addRedaction(redaction) {
+      const cur = store.getSnapshot();
+      commit({
+        formValues: cur.formValues,
+        annotations: cur.annotations,
+        deletedAnnotationIds: cur.deletedAnnotationIds,
+        redactions: [...cur.redactions, redaction],
         signatures: cur.signatures,
       });
     },
@@ -144,6 +210,8 @@ export function createPdfEditorExtensions(): PdfEditorExtensions {
       commit({
         formValues: cur.formValues,
         annotations: cur.annotations,
+        deletedAnnotationIds: cur.deletedAnnotationIds,
+        redactions: cur.redactions,
         signatures: [...cur.signatures, sig],
       });
     },

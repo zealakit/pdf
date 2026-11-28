@@ -7,16 +7,19 @@ import {
   getFormFields,
   inspectPdf,
   mergePdfs,
+  openPdf,
   searchText,
   splitPdf,
 } from "../api.js";
 import {
   PdfError,
+  type ApplyEditsOptions,
   type FormFieldValues,
   type GeneratePdfSpec,
   type PageRangeSpec,
   type PdfDomain,
   type PdfErrorCode,
+  type PdfSaveMode,
 } from "../types.js";
 import {
   PDF_TOOL_DEFINITIONS,
@@ -447,6 +450,57 @@ export function createPdfToolExecutor(
             ok: true,
             data: { outputRef, byteLength: outBytes.byteLength },
           };
+        }
+        case "pdf_apply_edits": {
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const doc = await openPdf(bytes, { password, limits });
+          try {
+            const insp = await doc.inspect();
+            const saveMode = args["saveMode"] as PdfSaveMode | undefined;
+            const outBytes = await doc.applyEditsAndExport({
+              annotations: args[
+                "annotations"
+              ] as ApplyEditsOptions["annotations"],
+              deleteAnnotationIds: args[
+                "deleteAnnotationIds"
+              ] as ApplyEditsOptions["deleteAnnotationIds"],
+              formValues: args["formValues"] as FormFieldValues | undefined,
+              metadata: args["metadata"] as ApplyEditsOptions["metadata"],
+              redactions: args["redactions"] as ApplyEditsOptions["redactions"],
+              contentPatches: args[
+                "contentPatches"
+              ] as ApplyEditsOptions["contentPatches"],
+              saveMode,
+              flatten:
+                typeof args["flatten"] === "boolean"
+                  ? args["flatten"]
+                  : undefined,
+            });
+            const outInsp = await inspectPdf(outBytes);
+            const outputRef = await host.putBytes(outBytes, "application/pdf");
+            const saveModeUsed: "rewrite" | "incremental" =
+              saveMode === "incremental" ||
+              (saveMode !== "rewrite" &&
+                insp.hasDigitalSignatures &&
+                !args["redactions"] &&
+                !args["contentPatches"] &&
+                args["flatten"] !== true)
+                ? "incremental"
+                : "rewrite";
+            return {
+              ok: true,
+              data: {
+                outputRef,
+                pageCount: outInsp.pageCount,
+                byteLength: outBytes.byteLength,
+                saveModeUsed,
+              },
+            };
+          } finally {
+            await doc.dispose();
+          }
         }
         case "pdf_generate": {
           const spec = args["spec"] as GeneratePdfSpec | undefined;

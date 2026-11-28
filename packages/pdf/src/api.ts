@@ -10,12 +10,14 @@ import {
   type GeneratePdfSpec,
   type MergePdfOptions,
   type PageRangeSpec,
+  type PdfAnnotationRecord,
   type PdfCallOptions,
   type PdfDocumentHandle,
   type PdfInput,
   type PdfInspection,
   type PdfOpenOptions,
   type PdfOutlineNode,
+  type PdfPageImageInfo,
   type PdfPageRotation,
   type PdfPageText,
   type PdfSearchMatch,
@@ -198,6 +200,38 @@ function createDocumentHandle(
         options?.signal,
       );
     },
+    async getAnnotations(
+      options?: PdfCallOptions & {
+        readonly pages?: readonly number[] | undefined;
+      },
+    ): Promise<readonly PdfAnnotationRecord[]> {
+      ensureActive();
+      return schedulePdfOp<readonly PdfAnnotationRecord[]>(
+        "getAnnotations",
+        {
+          handleId,
+          options: { pages: options?.pages },
+        },
+        2,
+        options?.signal,
+      );
+    },
+    async getPageImages(
+      options?: PdfCallOptions & {
+        readonly pages?: readonly number[] | undefined;
+      },
+    ): Promise<readonly PdfPageImageInfo[]> {
+      ensureActive();
+      return schedulePdfOp<readonly PdfPageImageInfo[]>(
+        "getPageImages",
+        {
+          handleId,
+          options: { pages: options?.pages },
+        },
+        2,
+        options?.signal,
+      );
+    },
     async fillForm(options: FillFormOptions): Promise<Uint8Array> {
       ensureActive();
       return withFontLoaderRetry(options.fonts, options.fontLoader, (fonts) =>
@@ -218,6 +252,23 @@ function createDocumentHandle(
     },
     async applyEditsAndExport(options: ApplyEditsOptions): Promise<Uint8Array> {
       ensureActive();
+      const serializedAnnotations = options.annotations?.map((ann) =>
+        ann.kind === "image" || ann.kind === "signature"
+          ? {
+              ...ann,
+              imageBytes:
+                ann.imageBytes !== undefined
+                  ? Array.from(ann.imageBytes)
+                  : undefined,
+            }
+          : ann,
+      );
+      const serializedImageReplacements = options.imageReplacements?.map(
+        (rep) => ({
+          ...rep,
+          imageBytes: Array.from(rep.imageBytes),
+        }),
+      );
       return withFontLoaderRetry(options.fonts, options.fontLoader, (fonts) =>
         schedulePdfOp<Uint8Array>(
           "applyEdits",
@@ -226,7 +277,13 @@ function createDocumentHandle(
             options: {
               pageOrder: options.pageOrder,
               pageRotations: options.pageRotations,
-              annotations: options.annotations,
+              annotations: serializedAnnotations,
+              deleteAnnotationIds: options.deleteAnnotationIds,
+              imageReplacements: serializedImageReplacements,
+              metadata: options.metadata,
+              redactions: options.redactions,
+              contentPatches: options.contentPatches,
+              saveMode: options.saveMode,
               flatten: options.flatten,
               stripDangerousActions: options.stripDangerousActions,
               fonts,
@@ -463,6 +520,20 @@ export async function getFormFields(
   options?: PdfOpenOptions,
 ): Promise<readonly AcroFormField[]> {
   return withTempDoc(input, options, (doc) => doc.getFormFields(options));
+}
+
+export async function getAnnotations(
+  input: PdfInput,
+  options?: PdfOpenOptions & { readonly pages?: readonly number[] | undefined },
+): Promise<readonly PdfAnnotationRecord[]> {
+  return withTempDoc(input, options, (doc) => doc.getAnnotations(options));
+}
+
+export async function getPageImages(
+  input: PdfInput,
+  options?: PdfOpenOptions & { readonly pages?: readonly number[] | undefined },
+): Promise<readonly PdfPageImageInfo[]> {
+  return withTempDoc(input, options, (doc) => doc.getPageImages(options));
 }
 
 export async function fillForm(

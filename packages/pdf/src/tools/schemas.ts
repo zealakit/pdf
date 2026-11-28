@@ -202,6 +202,32 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
     },
   },
   {
+    name: "pdf_apply_edits",
+    description:
+      "Apply annotations, deletions, metadata updates, form values, content patches, or redactions to a PDF with signature-safe incremental or full rewrite save.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        password: { type: "string" },
+        annotations: { type: "array", maxItems: 500 },
+        deleteAnnotationIds: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 500,
+        },
+        formValues: { type: "object", additionalProperties: true },
+        metadata: { type: "object", additionalProperties: true },
+        redactions: { type: "array", maxItems: 500 },
+        contentPatches: { type: "array", maxItems: 500 },
+        saveMode: { type: "string", enum: ["auto", "rewrite", "incremental"] },
+        flatten: { type: "boolean" },
+      },
+    },
+  },
+  {
     name: "pdf_generate",
     description:
       "Generate a clean paginated PDF report from structured blocks.",

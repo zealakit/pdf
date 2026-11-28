@@ -67,6 +67,16 @@ type WasmExports = {
     optsLen: number,
   ) => number;
   readonly pdf_get_fields: (handleId: number) => number;
+  readonly pdf_get_annotations: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_get_page_images: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
   readonly pdf_fill_form: (
     handleId: number,
     optsPtr: number,
@@ -280,7 +290,12 @@ export async function callCoreHandleJson<T>(
 }
 
 export async function callCoreHandleOptsJson<T>(
-  fnName: "pdf_extract_text" | "pdf_search" | "pdf_extract_tables",
+  fnName:
+    | "pdf_extract_text"
+    | "pdf_search"
+    | "pdf_extract_tables"
+    | "pdf_get_annotations"
+    | "pdf_get_page_images",
   handleId: number,
   opts: unknown,
 ): Promise<T> {

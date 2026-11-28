@@ -1,5 +1,7 @@
 import {
+  createPdfEditorExtensions,
   createPdfViewerController,
+  type PdfEditorExtensions,
   type PdfViewerController,
 } from "@zealakit/pdf-ui-core";
 
@@ -44,5 +46,28 @@ export function createPdfViewer(
       unbind();
       controller.destroy();
     },
+  };
+}
+
+export function attachPdfRedactionTool(
+  button: HTMLElement,
+  extensions: PdfEditorExtensions = createPdfEditorExtensions(),
+): () => void {
+  button.setAttribute("data-slot", "pdf-redaction-tool");
+  const sync = () => {
+    const active = extensions.store.getSnapshot().activeTool === "redact";
+    button.setAttribute("data-state", active ? "active" : "idle");
+    button.setAttribute("aria-pressed", String(active));
+  };
+  sync();
+  const unsub = extensions.store.subscribe(sync);
+  const onClick = () => {
+    const active = extensions.store.getSnapshot().activeTool === "redact";
+    extensions.setTool(active ? "select" : "redact");
+  };
+  button.addEventListener("click", onClick);
+  return () => {
+    unsub();
+    button.removeEventListener("click", onClick);
   };
 }

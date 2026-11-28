@@ -547,15 +547,23 @@ export async function generatePdf(
   spec: GeneratePdfSpec,
   options?: PdfCallOptions,
 ): Promise<Uint8Array> {
-  const mappedBlocks = spec.blocks.map((b) => {
+  const mapBlock = (b: GeneratePdfSpec["blocks"][number]): unknown => {
     if (b.kind === "keyValue") {
       return {
         kind: "keyValue",
         items: b.items.map((it) => ({ key: it.label, value: it.value })),
+        pagination: b.pagination,
+      };
+    }
+    if (b.kind === "box") {
+      return {
+        ...b,
+        children: b.children.map(mapBlock),
       };
     }
     return b;
-  });
+  };
+  const mappedBlocks = spec.blocks.map(mapBlock);
 
   return withFontLoaderRetry(spec.fonts, spec.fontLoader, (fonts) =>
     schedulePdfOp<Uint8Array>(
@@ -568,6 +576,7 @@ export async function generatePdf(
           marginsPt: spec.marginsPt,
           headerText: spec.headerText,
           footerText: spec.footerText,
+          pagination: spec.pagination,
           blocks: mappedBlocks,
           fonts,
         },

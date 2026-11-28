@@ -24,6 +24,7 @@ pub struct PdfPoint {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PdfAnnotationInput {
+    #[serde(rename_all = "camelCase")]
     Highlight {
         id: String,
         page_index: usize,
@@ -31,6 +32,7 @@ pub enum PdfAnnotationInput {
         color: String,
         opacity: f64,
     },
+    #[serde(rename_all = "camelCase")]
     Underline {
         id: String,
         page_index: usize,
@@ -38,6 +40,7 @@ pub enum PdfAnnotationInput {
         color: String,
         opacity: f64,
     },
+    #[serde(rename_all = "camelCase")]
     Strikeout {
         id: String,
         page_index: usize,
@@ -45,6 +48,7 @@ pub enum PdfAnnotationInput {
         color: String,
         opacity: f64,
     },
+    #[serde(rename_all = "camelCase")]
     Note {
         id: String,
         page_index: usize,
@@ -53,6 +57,7 @@ pub enum PdfAnnotationInput {
         author: Option<String>,
         color: String,
     },
+    #[serde(rename_all = "camelCase")]
     FreeText {
         id: String,
         page_index: usize,
@@ -61,6 +66,7 @@ pub enum PdfAnnotationInput {
         font_size_pt: f64,
         color: String,
     },
+    #[serde(rename_all = "camelCase")]
     Ink {
         id: String,
         page_index: usize,
@@ -69,6 +75,7 @@ pub enum PdfAnnotationInput {
         color: String,
         opacity: f64,
     },
+    #[serde(rename_all = "camelCase")]
     Rect {
         id: String,
         page_index: usize,
@@ -79,6 +86,7 @@ pub enum PdfAnnotationInput {
         fill_color: Option<String>,
         opacity: f64,
     },
+    #[serde(rename_all = "camelCase")]
     Ellipse {
         id: String,
         page_index: usize,
@@ -89,6 +97,7 @@ pub enum PdfAnnotationInput {
         fill_color: Option<String>,
         opacity: f64,
     },
+    #[serde(rename_all = "camelCase")]
     Arrow {
         id: String,
         page_index: usize,
@@ -98,6 +107,7 @@ pub enum PdfAnnotationInput {
         stroke_color: String,
         opacity: f64,
     },
+    #[serde(rename_all = "camelCase")]
     Line {
         id: String,
         page_index: usize,
@@ -107,6 +117,7 @@ pub enum PdfAnnotationInput {
         stroke_color: String,
         opacity: f64,
     },
+    #[serde(rename_all = "camelCase")]
     Stamp {
         id: String,
         page_index: usize,
@@ -114,12 +125,14 @@ pub enum PdfAnnotationInput {
         label: String,
         color: String,
     },
+    #[serde(rename_all = "camelCase")]
     Image {
         id: String,
         page_index: usize,
         rect_pt: PdfRectPt,
         image_bytes: Vec<u8>,
     },
+    #[serde(rename_all = "camelCase")]
     Signature {
         id: String,
         page_index: usize,
@@ -129,6 +142,7 @@ pub enum PdfAnnotationInput {
         signer_name: Option<String>,
         signed_at_iso: Option<String>,
     },
+    #[serde(rename_all = "camelCase")]
     MeasureDistance {
         id: String,
         page_index: usize,
@@ -136,6 +150,7 @@ pub enum PdfAnnotationInput {
         label_text: String,
         color: String,
     },
+    #[serde(rename_all = "camelCase")]
     MeasureArea {
         id: String,
         page_index: usize,

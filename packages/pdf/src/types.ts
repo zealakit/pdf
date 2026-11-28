@@ -431,16 +431,110 @@ export type ApplyEditsOptions = PdfCallOptions & {
   readonly signDigest?: DigestSigner | undefined;
 };
 
+export type PdfTextAlign = "left" | "center" | "right" | "justify";
+
+export type PdfTextRun = {
+  readonly text: string;
+  readonly bold?: boolean | undefined;
+  readonly italic?: boolean | undefined;
+  readonly underline?: boolean | undefined;
+  readonly strikeout?: boolean | undefined;
+  readonly code?: boolean | undefined;
+  readonly fontSizePt?: number | undefined;
+  readonly color?: string | undefined;
+  readonly backgroundColor?: string | undefined;
+  readonly fontName?: string | undefined;
+  readonly linkUrl?: string | undefined;
+};
+
+export type PdfPaginationPolicy = {
+  readonly keepTogether?: boolean | undefined;
+  readonly keepWithNext?: boolean | undefined;
+  readonly breakBefore?: "auto" | "page" | undefined;
+  readonly breakAfter?: "auto" | "page" | undefined;
+  readonly orphans?: number | undefined;
+  readonly widows?: number | undefined;
+};
+
+export type PdfTableColumnSpec = {
+  readonly key?: string | undefined;
+  readonly header: string;
+  readonly widthPt?: number | undefined;
+  readonly minWidthPt?: number | undefined;
+  readonly weight?: number | undefined;
+  readonly align?: PdfTextAlign | undefined;
+  readonly pinned?: boolean | undefined;
+};
+
+export type PdfTableCellSpec = {
+  readonly text?: string | undefined;
+  readonly runs?: readonly PdfTextRun[] | undefined;
+  readonly colSpan?: number | undefined;
+  readonly rowSpan?: number | undefined;
+  readonly align?: PdfTextAlign | undefined;
+  readonly backgroundColor?: string | undefined;
+};
+
+export type WideTableStrategy = "scale-to-fit" | "split-columns";
+
 export type PdfBlockSpec =
   | {
       readonly kind: "heading";
       readonly level: 1 | 2 | 3 | 4;
       readonly text: string;
+      readonly runs?: readonly PdfTextRun[] | undefined;
+      readonly align?: PdfTextAlign | undefined;
+      readonly keepWithNext?: boolean | undefined;
+      readonly pagination?: PdfPaginationPolicy | undefined;
     }
   | {
       readonly kind: "paragraph";
       readonly text: string;
+      readonly runs?: readonly PdfTextRun[] | undefined;
       readonly fontSizePt?: number | undefined;
+      readonly align?: PdfTextAlign | undefined;
+      readonly pagination?: PdfPaginationPolicy | undefined;
+    }
+  | {
+      readonly kind: "blockquote";
+      readonly text?: string | undefined;
+      readonly runs?: readonly PdfTextRun[] | undefined;
+      readonly borderColor?: string | undefined;
+      readonly backgroundColor?: string | undefined;
+      readonly pagination?: PdfPaginationPolicy | undefined;
+    }
+  | {
+      readonly kind: "codeBlock";
+      readonly code: string;
+      readonly language?: string | undefined;
+      readonly backgroundColor?: string | undefined;
+      readonly pagination?: PdfPaginationPolicy | undefined;
+    }
+  | {
+      readonly kind: "list";
+      readonly ordered: boolean;
+      readonly start?: number | undefined;
+      readonly items: readonly {
+        readonly text?: string | undefined;
+        readonly runs?: readonly PdfTextRun[] | undefined;
+        readonly indentLevel?: number | undefined;
+      }[];
+      readonly pagination?: PdfPaginationPolicy | undefined;
+    }
+  | {
+      readonly kind: "horizontalRule";
+      readonly color?: string | undefined;
+      readonly thicknessPt?: number | undefined;
+    }
+  | {
+      readonly kind: "box";
+      readonly paddingPt?: number | undefined;
+      readonly borderWidthPt?: number | undefined;
+      readonly borderColor?: string | undefined;
+      readonly borderRadiusPt?: number | undefined;
+      readonly backgroundColor?: string | undefined;
+      readonly children: readonly PdfBlockSpec[];
+      readonly pagination?: PdfPaginationPolicy | undefined;
     }
   | {
       readonly kind: "keyValue";
@@ -448,23 +542,34 @@ export type PdfBlockSpec =
         readonly label: string;
         readonly value: string;
       }[];
+      readonly pagination?: PdfPaginationPolicy | undefined;
     }
   | {
       readonly kind: "table";
       readonly headers: readonly string[];
       readonly rows: readonly (readonly string[])[];
+      readonly columns?: readonly PdfTableColumnSpec[] | undefined;
+      readonly richRows?:
+        | readonly (readonly (string | PdfTableCellSpec)[])[]
+        | undefined;
       readonly repeatHeader?: boolean | undefined;
+      readonly wideTableStrategy?: WideTableStrategy | undefined;
+      readonly pinnedColumnCount?: number | undefined;
+      readonly pagination?: PdfPaginationPolicy | undefined;
     }
   | {
       readonly kind: "image";
       readonly bytes: Uint8Array;
       readonly widthPt: number;
       readonly heightPt?: number | undefined;
+      readonly altText?: string | undefined;
+      readonly pagination?: PdfPaginationPolicy | undefined;
     }
   | { readonly kind: "pageBreak" };
 
 export type GeneratePdfSpec = {
   readonly title?: string | undefined;
+  readonly metadata?: Partial<PdfMetadata> | undefined;
   readonly pageSize?:
     | "A4"
     | "Letter"
@@ -481,7 +586,51 @@ export type GeneratePdfSpec = {
     | undefined;
   readonly headerText?: string | undefined;
   readonly footerText?: string | undefined;
+  readonly pagination?: PdfPaginationPolicy | undefined;
   readonly blocks: readonly PdfBlockSpec[];
+  readonly fonts?: Readonly<Record<string, FontSource>> | undefined;
+  readonly fontLoader?: FontLoader | undefined;
+};
+
+export type PdfRichDocumentAdapter<TSource> = {
+  readonly toGenerateSpec: (
+    source: TSource,
+  ) => GeneratePdfSpec | Promise<GeneratePdfSpec>;
+};
+
+export type PdfTableStreamAdapter<
+  TSource,
+  TRow = Readonly<Record<string, unknown>>,
+> = {
+  readonly getTitle?: ((source: TSource) => string | undefined) | undefined;
+  readonly getColumns: (
+    source: TSource,
+  ) => readonly PdfTableColumnSpec[] | Promise<readonly PdfTableColumnSpec[]>;
+  readonly getRows: (
+    source: TSource,
+    options?: { readonly signal?: AbortSignal | undefined },
+  ) => AsyncIterable<TRow> | Iterable<TRow>;
+  readonly formatCell?:
+    | ((
+        row: TRow,
+        column: PdfTableColumnSpec,
+        rowIndex: number,
+      ) => string | PdfTableCellSpec)
+    | undefined;
+};
+
+export type ExportTableOptions = PdfCallOptions & {
+  readonly title?: string | undefined;
+  readonly pageSize?: GeneratePdfSpec["pageSize"] | undefined;
+  readonly orientation?: GeneratePdfSpec["orientation"] | undefined;
+  readonly marginsPt?: GeneratePdfSpec["marginsPt"] | undefined;
+  readonly headerText?: string | undefined;
+  readonly footerText?: string | undefined;
+  readonly repeatHeader?: boolean | undefined;
+  readonly wideTableStrategy?: WideTableStrategy | undefined;
+  readonly pinnedColumnCount?: number | undefined;
+  readonly chunkSize?: number | undefined;
+  readonly maxRows?: number | undefined;
   readonly fonts?: Readonly<Record<string, FontSource>> | undefined;
   readonly fontLoader?: FontLoader | undefined;
 };

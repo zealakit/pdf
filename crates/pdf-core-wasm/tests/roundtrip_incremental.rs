@@ -98,9 +98,13 @@ fn roundtrip_existing_annotations_upsert_and_delete() {
         margins_pt: None,
         header_text: None,
         footer_text: None,
+        pagination: None,
         blocks: vec![PdfBlockInput::Paragraph {
             text: "Confidential SSN: 123-45-6789".to_string(),
+            runs: None,
             font_size_pt: Some(12.0),
+            align: None,
+            pagination: None,
         }],
         fonts: None,
     })
@@ -237,9 +241,13 @@ fn redaction_rewrite_scrubs_text_and_get_page_images_empty() {
         margins_pt: None,
         header_text: None,
         footer_text: None,
+        pagination: None,
         blocks: vec![PdfBlockInput::Paragraph {
             text: "Secret Token ABC123".to_string(),
+            runs: None,
             font_size_pt: Some(12.0),
+            align: None,
+            pagination: None,
         }],
         fonts: None,
     })

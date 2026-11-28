@@ -8,6 +8,7 @@ pub mod generate;
 pub mod incremental;
 pub mod inspect;
 pub mod manipulate;
+pub mod pagination;
 pub mod parser;
 pub mod redact;
 pub mod store;
@@ -378,8 +379,8 @@ pub extern "C" fn pdf_generate(spec_ptr: u32, spec_len: u32) -> u32 {
         Ok(s) => s,
         Err(e) => return write_err(&e),
     };
-    match generate::generate_pdf(&spec) {
-        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+    match generate::generate_pdf_report(&spec) {
+        Ok((bytes, meta)) => write_ok(bytes, serde_json::to_vec(&meta).unwrap_or_default()),
         Err(e) => write_err(&e),
     }
 }

@@ -1,6 +1,7 @@
 import { PdfError } from "../types.js";
 import {
   callCoreClose,
+  callCoreConvertHtml,
   callCoreGenerateBytes,
   callCoreHandleJson,
   callCoreHandleOptsBytes,
@@ -135,6 +136,8 @@ export async function dispatchWorkerOp(
       );
     case "generate":
       return callCoreGenerateBytes(p["spec"]);
+    case "convertHtml":
+      return callCoreConvertHtml(p["spec"]);
     default:
       throw new PdfError(
         "PDF1006_INVALID_TOOL_ARGS",

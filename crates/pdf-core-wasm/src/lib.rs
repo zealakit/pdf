@@ -5,6 +5,7 @@ pub mod edits;
 pub mod fonts;
 pub mod forms;
 pub mod generate;
+pub mod html;
 pub mod incremental;
 pub mod inspect;
 pub mod manipulate;
@@ -380,6 +381,18 @@ pub extern "C" fn pdf_generate(spec_ptr: u32, spec_len: u32) -> u32 {
         Err(e) => return write_err(&e),
     };
     match generate::generate_pdf_report(&spec) {
+        Ok((bytes, meta)) => write_ok(bytes, serde_json::to_vec(&meta).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_convert_html(spec_ptr: u32, spec_len: u32) -> u32 {
+    let spec = match parse_opts_required::<html::HtmlConvertInput>(spec_ptr, spec_len) {
+        Ok(s) => s,
+        Err(e) => return write_err(&e),
+    };
+    match html::convert_html_to_pdf(&spec) {
         Ok((bytes, meta)) => write_ok(bytes, serde_json::to_vec(&meta).unwrap_or_default()),
         Err(e) => write_err(&e),
     }

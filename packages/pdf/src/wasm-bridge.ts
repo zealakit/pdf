@@ -88,6 +88,7 @@ type WasmExports = {
     optsLen: number,
   ) => number;
   readonly pdf_generate: (specPtr: number, specLen: number) => number;
+  readonly pdf_convert_html: (specPtr: number, specLen: number) => number;
 };
 
 let coreExports: WasmExports | null = null;
@@ -359,4 +360,27 @@ export async function callCoreGenerateBytes(
     out = readResult(exp).out;
   });
   return out;
+}
+
+export async function callCoreConvertHtml(spec: unknown): Promise<{
+  readonly pdfBytes: Uint8Array;
+  readonly pageCount: number;
+  readonly warnings: readonly unknown[];
+}> {
+  const exp = await ensureCoreWasm();
+  const specBytes = textEncoder.encode(JSON.stringify(spec));
+  let res: { readonly out: Uint8Array; readonly metaText: string } | undefined;
+  withAlloc(exp, specBytes, (sPtr, sLen) => {
+    exp.pdf_convert_html(sPtr, sLen);
+    res = readResult(exp);
+  });
+  const meta = JSON.parse(res?.metaText ?? "{}") as {
+    readonly pageCount?: number;
+    readonly warnings?: readonly unknown[];
+  };
+  return {
+    pdfBytes: res?.out ?? new Uint8Array(0),
+    pageCount: meta.pageCount ?? 1,
+    warnings: meta.warnings ?? [],
+  };
 }

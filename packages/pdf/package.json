@@ -39,6 +39,13 @@
       "bun": "./dist/node/index.js",
       "default": "./dist/index.js"
     },
+    "./html": {
+      "types": "./dist/html/index.d.ts",
+      "browser": "./dist/html/browser.js",
+      "node": "./dist/html/node.js",
+      "bun": "./dist/html/node.js",
+      "default": "./dist/html/index.js"
+    },
     "./render": {
       "types": "./dist/render/index.d.ts",
       "browser": "./dist/render/browser.js",

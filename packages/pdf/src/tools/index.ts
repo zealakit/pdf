@@ -502,6 +502,47 @@ export function createPdfToolExecutor(
             await doc.dispose();
           }
         }
+        case "pdf_convert_html": {
+          const html = String(args["html"] ?? "");
+          if (html.length === 0 || html.length > 2_097_152) {
+            throw new PdfError(
+              "PDF1006_INVALID_TOOL_ARGS",
+              "runtime",
+              "pdf_convert_html requires html between 1 and 2,097,152 chars.",
+              true,
+            );
+          }
+          const { convertHtmlToPdfWithReport } =
+            await import("../html/index.js");
+          const result = await convertHtmlToPdfWithReport(html, {
+            pageSize: args["pageSize"] as GeneratePdfSpec["pageSize"],
+            orientation: args["orientation"] as GeneratePdfSpec["orientation"],
+            marginsPt: args["marginsPt"] as GeneratePdfSpec["marginsPt"],
+            headerText:
+              typeof args["headerText"] === "string"
+                ? args["headerText"]
+                : undefined,
+            footerText:
+              typeof args["footerText"] === "string"
+                ? args["footerText"]
+                : undefined,
+            baseCss:
+              typeof args["baseCss"] === "string" ? args["baseCss"] : undefined,
+          });
+          const outputRef = await host.putBytes(
+            result.pdfBytes,
+            "application/pdf",
+          );
+          return {
+            ok: true,
+            data: {
+              outputRef,
+              pageCount: result.pageCount,
+              byteLength: result.pdfBytes.byteLength,
+              warnings: result.warnings,
+            },
+          };
+        }
         case "pdf_generate": {
           const spec = args["spec"] as GeneratePdfSpec | undefined;
           if (

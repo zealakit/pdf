@@ -228,6 +228,38 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
     },
   },
   {
+    name: "pdf_convert_html",
+    description:
+      "Convert styled HTML+CSS strings into a selectable vector PDF with Smart Pagination.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["html"],
+      properties: {
+        html: { type: "string", minLength: 1, maxLength: 2_097_152 },
+        pageSize: {
+          anyOf: [
+            { type: "string", enum: ["A4", "Letter"] },
+            {
+              type: "object",
+              additionalProperties: false,
+              required: ["widthPt", "heightPt"],
+              properties: {
+                widthPt: { type: "number", minimum: 72 },
+                heightPt: { type: "number", minimum: 72 },
+              },
+            },
+          ],
+        },
+        orientation: { type: "string", enum: ["portrait", "landscape"] },
+        marginsPt: { type: "object", additionalProperties: true },
+        headerText: { type: "string" },
+        footerText: { type: "string" },
+        baseCss: { type: "string" },
+      },
+    },
+  },
+  {
     name: "pdf_generate",
     description:
       "Generate a clean paginated PDF report from structured blocks.",

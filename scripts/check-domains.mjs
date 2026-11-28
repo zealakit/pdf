@@ -25,11 +25,14 @@ function walk(dir, out = []) {
 }
 
 const pdfRootIndex = path.join(root, "packages", "pdf", "src", "index.ts");
-if (
-  existsSync(pdfRootIndex) &&
-  readFileSync(pdfRootIndex, "utf8").includes("./render")
-) {
-  failures.push("packages/pdf/src/index.ts must NEVER import ./render");
+if (existsSync(pdfRootIndex)) {
+  const rootText = readFileSync(pdfRootIndex, "utf8");
+  if (rootText.includes("./render")) {
+    failures.push("packages/pdf/src/index.ts must NEVER import ./render");
+  }
+  if (rootText.includes("./html")) {
+    failures.push("packages/pdf/src/index.ts must NEVER import ./html");
+  }
 }
 
 for (const fw of ["vanilla", "react", "vue", "svelte"]) {

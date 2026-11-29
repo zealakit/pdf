@@ -730,3 +730,475 @@ pub fn search_text(
 
     Ok(matches)
 }
+
+#[derive(Debug, Clone)]
+pub(crate) struct StyledSpan {
+    pub text: String,
+    pub rect_pt: PdfRectPt,
+    pub font_size_pt: f64,
+    pub font_name: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub monospace: bool,
+    pub color_hex: String,
+}
+
+#[derive(Default, Clone)]
+struct FontStyleInfo {
+    family: String,
+    bold: bool,
+    italic: bool,
+    monospace: bool,
+}
+
+fn build_page_font_styles(
+    ctx: &PdfDocContext,
+    page_dict: &PdfDict,
+) -> BTreeMap<String, FontStyleInfo> {
+    let model = &ctx.document;
+    let mut styles = BTreeMap::new();
+    let Some(fonts) = page_dict
+        .get("Resources")
+        .and_then(|o| model.resolve_dict(o))
+        .and_then(|r| r.get("Font"))
+        .and_then(|o| model.resolve_dict(o))
+    else {
+        return styles;
+    };
+
+    for (name, fobj) in fonts {
+        let Some(fdict) = model.resolve_dict(fobj) else {
+            continue;
+        };
+        let base_font = fdict
+            .get("BaseFont")
+            .and_then(PdfObject::as_name)
+            .unwrap_or("sans-serif");
+        let clean_name = base_font
+            .split_once('+')
+            .map(|(_, r)| r)
+            .unwrap_or(base_font)
+            .to_string();
+        let lower = clean_name.to_ascii_lowercase();
+        let mut bold = lower.contains("bold")
+            || lower.contains("black")
+            || lower.contains("heavy")
+            || lower.contains("demi")
+            || lower.contains("semibold");
+        let mut italic = lower.contains("italic") || lower.contains("oblique");
+        let mut monospace = lower.contains("courier")
+            || lower.contains("mono")
+            || lower.contains("consolas")
+            || lower.contains("menlo")
+            || lower.contains("code");
+
+        if let Some(desc) = fdict
+            .get("FontDescriptor")
+            .and_then(|o| model.resolve_dict(o))
+        {
+            if let Some(flags) = desc.get("Flags").and_then(PdfObject::as_i64) {
+                if (flags & 1) != 0 {
+                    monospace = true;
+                }
+                if (flags & (1 << 6)) != 0 {
+                    italic = true;
+                }
+            }
+            if let Some(weight) = desc.get("FontWeight").and_then(PdfObject::as_i64) {
+                if weight >= 600 {
+                    bold = true;
+                }
+            }
+        }
+
+        styles.insert(
+            name.clone(),
+            FontStyleInfo {
+                family: clean_name,
+                bold,
+                italic,
+                monospace,
+            },
+        );
+    }
+    styles
+}
+
+fn cmyk_to_hex(c: f64, m: f64, y: f64, k: f64) -> String {
+    let r = (1.0 - c.clamp(0.0, 1.0)) * (1.0 - k.clamp(0.0, 1.0));
+    let g = (1.0 - m.clamp(0.0, 1.0)) * (1.0 - k.clamp(0.0, 1.0));
+    let b = (1.0 - y.clamp(0.0, 1.0)) * (1.0 - k.clamp(0.0, 1.0));
+    rgb_to_hex(r, g, b)
+}
+
+fn rgb_to_hex(r: f64, g: f64, b: f64) -> String {
+    let ri = (r.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let gi = (g.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let bi = (b.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{ri:02x}{gi:02x}{bi:02x}")
+}
+
+type XObjFormEntry = (
+    BTreeMap<String, FontMap>,
+    BTreeMap<String, FontStyleInfo>,
+    Vec<u8>,
+);
+
+#[allow(clippy::too_many_arguments)]
+fn parse_styled_text_operators(
+    stream: &[u8],
+    font_maps: &BTreeMap<String, FontMap>,
+    font_styles: &BTreeMap<String, FontStyleInfo>,
+    xobj_forms: &BTreeMap<String, XObjFormEntry>,
+    out: &mut Vec<StyledSpan>,
+    depth: usize,
+) {
+    if depth > 8 {
+        return;
+    }
+    let mut lex = Lexer::new(stream, 0);
+    let mut operands: Vec<PdfObject> = Vec::new();
+    let mut ctm_stack: Vec<([f64; 6], String)> =
+        vec![([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], "#000000".to_string())];
+    let mut tx = 0.0f64;
+    let mut ty = 0.0f64;
+    let mut line_x = 0.0f64;
+    let mut line_y = 0.0f64;
+    let mut leading = 12.0f64;
+    let mut font_size = 12.0f64;
+    let mut current_font = String::new();
+
+    let push_span = |text: String,
+                     x: f64,
+                     y: f64,
+                     fs: f64,
+                     font_key: &str,
+                     ctm: [f64; 6],
+                     color_hex: &str,
+                     out: &mut Vec<StyledSpan>| {
+        if text.is_empty() {
+            return;
+        }
+        let w = (text.chars().count() as f64) * fs * 0.5;
+        let gx = ctm[0] * x + ctm[2] * y + ctm[4];
+        let gy = ctm[1] * x + ctm[3] * y + ctm[5];
+        let scale_x = ctm[0].hypot(ctm[1]).max(0.01);
+        let scale_y = ctm[2].hypot(ctm[3]).max(0.01);
+        let st = font_styles.get(font_key).cloned().unwrap_or_default();
+        out.push(StyledSpan {
+            text,
+            rect_pt: PdfRectPt {
+                x: gx,
+                y: gy,
+                width: w * scale_x,
+                height: fs * scale_y,
+            },
+            font_size_pt: fs * scale_y,
+            font_name: if st.family.is_empty() {
+                "sans-serif".to_string()
+            } else {
+                st.family
+            },
+            bold: st.bold,
+            italic: st.italic,
+            monospace: st.monospace,
+            color_hex: color_hex.to_string(),
+        });
+    };
+
+    while let Some(obj) = lex.parse_object(0) {
+        if let PdfObject::Name(ref op) = obj {
+            match op.as_str() {
+                "q" => {
+                    let top = ctm_stack
+                        .last()
+                        .cloned()
+                        .unwrap_or(([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], "#000000".to_string()));
+                    ctm_stack.push(top);
+                    operands.clear();
+                    continue;
+                }
+                "Q" => {
+                    if ctm_stack.len() > 1 {
+                        ctm_stack.pop();
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "cm" if operands.len() >= 6 => {
+                    let n = operands.len();
+                    let a = operands[n - 6].as_f64().unwrap_or(1.0);
+                    let b = operands[n - 5].as_f64().unwrap_or(0.0);
+                    let c = operands[n - 4].as_f64().unwrap_or(0.0);
+                    let d = operands[n - 3].as_f64().unwrap_or(1.0);
+                    let e = operands[n - 2].as_f64().unwrap_or(0.0);
+                    let f = operands[n - 1].as_f64().unwrap_or(0.0);
+                    if let Some((cur, _)) = ctm_stack.last_mut() {
+                        *cur = [
+                            a * cur[0] + b * cur[2],
+                            a * cur[1] + b * cur[3],
+                            c * cur[0] + d * cur[2],
+                            c * cur[1] + d * cur[3],
+                            e * cur[0] + f * cur[2] + cur[4],
+                            e * cur[1] + f * cur[3] + cur[5],
+                        ];
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "rg" | "RG" if operands.len() >= 3 => {
+                    let n = operands.len();
+                    let r = operands[n - 3].as_f64().unwrap_or(0.0);
+                    let g = operands[n - 2].as_f64().unwrap_or(0.0);
+                    let b = operands[n - 1].as_f64().unwrap_or(0.0);
+                    if let Some((_, col)) = ctm_stack.last_mut() {
+                        *col = rgb_to_hex(r, g, b);
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "g" | "G" if !operands.is_empty() => {
+                    let v = operands.last().and_then(PdfObject::as_f64).unwrap_or(0.0);
+                    if let Some((_, col)) = ctm_stack.last_mut() {
+                        *col = rgb_to_hex(v, v, v);
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "k" | "K" if operands.len() >= 4 => {
+                    let n = operands.len();
+                    let c = operands[n - 4].as_f64().unwrap_or(0.0);
+                    let m = operands[n - 3].as_f64().unwrap_or(0.0);
+                    let y = operands[n - 2].as_f64().unwrap_or(0.0);
+                    let k = operands[n - 1].as_f64().unwrap_or(0.0);
+                    if let Some((_, col)) = ctm_stack.last_mut() {
+                        *col = cmyk_to_hex(c, m, y, k);
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "BT" => {
+                    tx = 0.0;
+                    ty = 0.0;
+                    line_x = 0.0;
+                    line_y = 0.0;
+                    operands.clear();
+                    continue;
+                }
+                "ET" => {
+                    operands.clear();
+                    continue;
+                }
+                "Tf" => {
+                    if operands.len() >= 2 {
+                        if let Some(fname) = operands[operands.len() - 2].as_name() {
+                            current_font = fname.to_string();
+                        }
+                        if let Some(sz) = operands[operands.len() - 1].as_f64() {
+                            font_size = sz.abs().max(1.0);
+                        }
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "TL" => {
+                    if let Some(l) = operands.last().and_then(PdfObject::as_f64) {
+                        leading = l;
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "Td" | "TD" => {
+                    if operands.len() >= 2 {
+                        let dx = operands[operands.len() - 2].as_f64().unwrap_or(0.0);
+                        let dy = operands[operands.len() - 1].as_f64().unwrap_or(0.0);
+                        if op == "TD" {
+                            leading = -dy;
+                        }
+                        line_x += dx;
+                        line_y += dy;
+                        tx = line_x;
+                        ty = line_y;
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "Tm" => {
+                    if operands.len() >= 6 {
+                        let e = operands[operands.len() - 2].as_f64().unwrap_or(0.0);
+                        let f = operands[operands.len() - 1].as_f64().unwrap_or(0.0);
+                        line_x = e;
+                        line_y = f;
+                        tx = e;
+                        ty = f;
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "T*" => {
+                    line_y -= leading;
+                    tx = line_x;
+                    ty = line_y;
+                    operands.clear();
+                    continue;
+                }
+                "Tj" | "'" | "\"" => {
+                    if op == "'" || op == "\"" {
+                        line_y -= leading;
+                        tx = line_x;
+                        ty = line_y;
+                    }
+                    if let Some(PdfObject::Str(bytes)) = operands.last() {
+                        let text = decode_with_font(bytes, font_maps.get(&current_font));
+                        let (ctm, col) = ctm_stack
+                            .last()
+                            .cloned()
+                            .unwrap_or(([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], "#000000".to_string()));
+                        let adv = (text.chars().count() as f64) * font_size * 0.5;
+                        push_span(text, tx, ty, font_size, &current_font, ctm, &col, out);
+                        tx += adv;
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "TJ" => {
+                    if let Some(PdfObject::Array(arr)) = operands.last() {
+                        let mut combined = String::new();
+                        for item in arr {
+                            match item {
+                                PdfObject::Str(bytes) => {
+                                    combined.push_str(&decode_with_font(
+                                        bytes,
+                                        font_maps.get(&current_font),
+                                    ));
+                                }
+                                PdfObject::Int(adj) if *adj <= -150 && !combined.ends_with(' ') => {
+                                    combined.push(' ');
+                                }
+                                _ => {}
+                            }
+                        }
+                        let (ctm, col) = ctm_stack
+                            .last()
+                            .cloned()
+                            .unwrap_or(([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], "#000000".to_string()));
+                        let adv = (combined.chars().count() as f64) * font_size * 0.5;
+                        push_span(combined, tx, ty, font_size, &current_font, ctm, &col, out);
+                        tx += adv;
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "Do" => {
+                    if let Some(PdfObject::Name(xname)) = operands.last() {
+                        if let Some((sub_fonts, sub_styles, sub_stream)) = xobj_forms.get(xname) {
+                            let merged_fonts = if sub_fonts.is_empty() { font_maps } else { sub_fonts };
+                            let merged_styles = if sub_styles.is_empty() { font_styles } else { sub_styles };
+                            parse_styled_text_operators(
+                                sub_stream,
+                                merged_fonts,
+                                merged_styles,
+                                xobj_forms,
+                                out,
+                                depth + 1,
+                            );
+                        }
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "re" | "m" | "l" | "S" | "f" | "W" | "n" | "gs" => {
+                    operands.clear();
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        operands.push(obj);
+        if operands.len() > 64 {
+            operands.drain(..32);
+        }
+    }
+}
+
+pub(crate) fn extract_styled_page_spans(
+    ctx: &PdfDocContext,
+    page_idx: usize,
+    normalize_nfc: bool,
+    total_decompressed: &mut usize,
+) -> Result<Vec<StyledSpan>, PdfWasmError> {
+    let model = &ctx.document;
+    let page = &model.pages[page_idx];
+    let page_dict = model
+        .get_obj(page.obj_id)
+        .and_then(|o| model.resolve_dict(o));
+    let font_maps = if let Some(pd) = page_dict {
+        build_page_font_maps(ctx, pd, total_decompressed)?
+    } else {
+        BTreeMap::new()
+    };
+    let font_styles = if let Some(pd) = page_dict {
+        build_page_font_styles(ctx, pd)
+    } else {
+        BTreeMap::new()
+    };
+
+    let mut xobj_forms = BTreeMap::new();
+    if let Some(xobjs) = page_dict
+        .and_then(|pd| pd.get("Resources"))
+        .and_then(|o| model.resolve_dict(o))
+        .and_then(|r| r.get("XObject"))
+        .and_then(|o| model.resolve_dict(o))
+    {
+        for (name, xobj) in xobjs {
+            if let PdfObject::Stream { dict: xdict, data } = model.resolve(xobj) {
+                if xdict.get("Subtype").and_then(PdfObject::as_name) == Some("Form") {
+                    let xid = xobj.as_ref().unwrap_or((0, 0));
+                    if let Ok(decoded) = decode_stream_bounded(
+                        xdict,
+                        data,
+                        xid,
+                        &ctx.security,
+                        false,
+                        &model.limits,
+                        total_decompressed,
+                    ) {
+                        let sub_fonts = build_page_font_maps(ctx, xdict, total_decompressed)
+                            .unwrap_or_default();
+                        let sub_styles = build_page_font_styles(ctx, xdict);
+                        xobj_forms.insert(name.clone(), (sub_fonts, sub_styles, decoded));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut spans = Vec::new();
+    for (cid, sdict, raw_stream) in &page.contents {
+        let decoded = decode_stream_bounded(
+            sdict,
+            raw_stream,
+            *cid,
+            &ctx.security,
+            false,
+            &model.limits,
+            total_decompressed,
+        )?;
+        parse_styled_text_operators(
+            &decoded,
+            &font_maps,
+            &font_styles,
+            &xobj_forms,
+            &mut spans,
+            0,
+        );
+    }
+
+    if normalize_nfc {
+        for sp in &mut spans {
+            sp.text = sp.text.nfc().collect();
+        }
+    }
+    spans.retain(|s| !s.text.is_empty());
+    Ok(spans)
+}

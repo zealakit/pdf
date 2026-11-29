@@ -5,6 +5,7 @@ pub mod cms;
 pub mod decrypt;
 pub mod diff;
 pub mod edits;
+pub mod export_ir;
 pub mod fonts;
 pub mod forms;
 pub mod generate;
@@ -17,6 +18,8 @@ pub mod ocr;
 pub mod optimize;
 pub mod pagination;
 pub mod parser;
+pub mod pdf_to_html;
+pub mod pdf_to_md;
 pub mod redact;
 pub mod store;
 pub mod tables;
@@ -520,6 +523,34 @@ pub extern "C" fn pdf_convert_pdf_a(handle_id: u32, opts_ptr: u32, opts_len: u32
     };
     match store::with_handle(handle_id, |ctx| archival::convert_to_pdf_a(ctx, &opts)) {
         Ok((bytes, report)) => write_ok(bytes, serde_json::to_vec(&report).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_export_html(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<pdf_to_html::PdfToHtmlOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| pdf_to_html::export_pdf_to_html(ctx, &opts)) {
+        Ok((packed_assets, meta)) => {
+            write_ok(packed_assets, serde_json::to_vec(&meta).unwrap_or_default())
+        }
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_export_markdown(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<pdf_to_md::PdfToMarkdownOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| pdf_to_md::export_pdf_to_markdown(ctx, &opts)) {
+        Ok((packed_assets, meta)) => {
+            write_ok(packed_assets, serde_json::to_vec(&meta).unwrap_or_default())
+        }
         Err(e) => write_err(&e),
     }
 }

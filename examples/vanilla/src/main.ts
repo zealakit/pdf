@@ -6,8 +6,13 @@ import {
   openPdf,
   optimizePdf,
   searchText,
+  type PdfRectPt,
 } from "@zealakit/pdf";
-import { convertHtmlToPdfWithReport } from "@zealakit/pdf/html";
+import {
+  convertHtmlToPdfWithReport,
+  convertPdfToHtml,
+} from "@zealakit/pdf/html";
+import { convertPdfToMarkdown } from "@zealakit/pdf/markdown";
 import { renderPage } from "@zealakit/pdf/render";
 import { createPdfViewer } from "@zealakit/pdf-vanilla";
 import {
@@ -15,12 +20,14 @@ import {
   generateMultiPageShowcasePdf,
 } from "../../shared/workbench-helpers.js";
 
-function downloadPdfBytes(bytes: Uint8Array, filename: string): void {
+function downloadFileBytes(
+  bytes: Uint8Array,
+  filename: string,
+  mime: string,
+): void {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  const url = URL.createObjectURL(
-    new Blob([copy.buffer], { type: "application/pdf" }),
-  );
+  const url = URL.createObjectURL(new Blob([copy.buffer], { type: mime }));
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
@@ -55,21 +62,82 @@ const statusBanner = el("div", { class: "status-banner" }, [
   "Loading _sample/sample (1).pdf…",
 ]);
 const textPreview = el("div", { class: "text-preview" }, [""]);
+const exportPreview = el("div", { class: "text-preview" }, [
+  "Click PDF -> HTML or PDF -> Markdown to convert the active document.",
+]);
 const searchInput = el("input", {
   type: "text",
   value: "Lorem",
   placeholder: "Search PDF text…",
 });
 const matchPill = el("span", { class: "pill" }, ["0 matches"]);
+const pagePill = el("span", { class: "pill" }, ["Page 1 / 1"]);
+const zoomPill = el("span", { class: "pill" }, ["100%"]);
 
 let currentBytes: Uint8Array = new Uint8Array(0);
 let currentPage = 0;
+let totalPages = 1;
+let pageWidthPt = 595;
+let pageHeightPt = 842;
+let zoom = 1;
+let toolMode: "pan" | "note" | "redact" = "pan";
+let pendingNotes: Array<{
+  pageIndex: number;
+  pointPt: { x: number; y: number };
+  text: string;
+}> = [];
+let pendingRedacts: Array<{ pageIndex: number; rectPt: PdfRectPt }> = [];
+let redactDragStart: { x: number; y: number } | null = null;
+let lastExportText = "";
+let lastExportKind: "html" | "md" = "html";
+
+function renderOverlays() {
+  for (const old of pageStage.querySelectorAll(
+    ".note-pin-badge, .pending-redact-box",
+  )) {
+    old.remove();
+  }
+  const cw = canvas.width || 1;
+  const ch = canvas.height || 1;
+  for (const n of pendingNotes) {
+    if (n.pageIndex !== currentPage) continue;
+    const px = (n.pointPt.x / pageWidthPt) * cw;
+    const py = ((pageHeightPt - n.pointPt.y) / pageHeightPt) * ch;
+    const pin = el(
+      "div",
+      {
+        class: "note-pin-badge",
+        style: `left:${px}px;top:${py}px;`,
+        title: n.text,
+      },
+      ["N"],
+    );
+    pageStage.append(pin);
+  }
+  for (const r of pendingRedacts) {
+    if (r.pageIndex !== currentPage) continue;
+    const left = (r.rectPt.x / pageWidthPt) * cw;
+    const top =
+      ((pageHeightPt - (r.rectPt.y + r.rectPt.height)) / pageHeightPt) * ch;
+    const w = (r.rectPt.width / pageWidthPt) * cw;
+    const h = (r.rectPt.height / pageHeightPt) * ch;
+    const box = el(
+      "div",
+      {
+        class: "pending-redact-box",
+        style: `left:${left}px;top:${top}px;width:${w}px;height:${h}px;`,
+      },
+      ["REDACT"],
+    );
+    pageStage.append(box);
+  }
+}
 
 async function renderCurrent() {
   if (currentBytes.byteLength === 0) return;
   const rendered = await renderPage(currentBytes, currentPage, {
     format: "raw-rgba",
-    scale: 1.05,
+    scale: zoom,
   });
   if (rendered.format !== "raw-rgba") return;
   canvas.width = rendered.widthPx;
@@ -85,16 +153,28 @@ async function renderCurrent() {
     0,
     0,
   );
+  pagePill.textContent = `Page ${currentPage + 1} / ${totalPages}`;
+  zoomPill.textContent = `${Math.round(zoom * 100)}%`;
+  renderOverlays();
 }
 
-async function loadPdf(bytes: Uint8Array, label: string) {
+async function loadPdf(bytes: Uint8Array, label: string, fit = true) {
   currentBytes = bytes;
   currentPage = 0;
+  pendingNotes = [];
+  pendingRedacts = [];
   const [info, texts, matches] = await Promise.all([
     inspectPdf(bytes),
     extractText(bytes),
     searchText(bytes, { query: searchInput.value.trim() || "Lorem" }),
   ]);
+  totalPages = info.pageCount;
+  pageWidthPt = info.pages[0]?.widthPt ?? 595;
+  pageHeightPt = info.pages[0]?.heightPt ?? 842;
+  if (fit) {
+    const avail = Math.max(320, viewport.clientWidth - 44);
+    zoom = Math.min(2, Math.max(0.5, avail / pageWidthPt));
+  }
   textPreview.textContent = texts[0]?.text ?? "";
   matchPill.textContent = `${matches.length} match(es)`;
   statusBanner.textContent = `${label}: ${info.pageCount} page(s) · ${formatBytes(bytes.byteLength)}`;
@@ -129,32 +209,172 @@ btnHtml.addEventListener("click", async () => {
   await loadPdf(rep.pdfBytes, "html-to-pdf.pdf");
 });
 
-const btnNote = el("button", { type: "button", class: "btn-primary" }, [
-  "Add Note + Optimize",
-]);
-btnNote.addEventListener("click", async () => {
-  const doc = await openPdf(currentBytes);
-  const edited = await doc.applyEditsAndExport({
-    annotations: [
-      {
-        kind: "note",
-        id: `n-${Date.now()}`,
-        pageUid: "p0",
-        pageIndex: 0,
-        pointPt: { x: 72, y: 700 },
-        content: "Vanilla note",
-        color: "#facc15",
-      },
-    ],
-  });
-  await doc.dispose();
-  const opt = await optimizePdf(edited, { preset: "web" });
-  await loadPdf(opt.pdfBytes, "annotated-optimized.pdf");
+pageStage.addEventListener("pointerdown", (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const nx = Math.max(
+    0,
+    Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)),
+  );
+  const ny = Math.max(
+    0,
+    Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)),
+  );
+  const ptX = nx * pageWidthPt;
+  const ptY = (1 - ny) * pageHeightPt;
+  if (toolMode === "note") {
+    pendingNotes.push({
+      pageIndex: currentPage,
+      pointPt: { x: ptX, y: ptY },
+      text: `Note #${pendingNotes.length + 1}`,
+    });
+    statusBanner.textContent = `Placed sticky note at (${Math.round(ptX)}, ${Math.round(ptY)}). Click Apply & Save PDF.`;
+    renderOverlays();
+  } else if (toolMode === "redact") {
+    redactDragStart = { x: ptX, y: ptY };
+  }
 });
 
-const btnDl = el("button", { type: "button" }, ["Download"]);
+pageStage.addEventListener("pointerup", (e) => {
+  if (toolMode !== "redact" || !redactDragStart) return;
+  const rect = canvas.getBoundingClientRect();
+  const nx = Math.max(
+    0,
+    Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)),
+  );
+  const ny = Math.max(
+    0,
+    Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)),
+  );
+  const ptX = nx * pageWidthPt;
+  const ptY = (1 - ny) * pageHeightPt;
+  const x = Math.min(redactDragStart.x, ptX);
+  const y = Math.min(redactDragStart.y, ptY);
+  const width = Math.max(24, Math.abs(ptX - redactDragStart.x));
+  const height = Math.max(16, Math.abs(ptY - redactDragStart.y));
+  pendingRedacts.push({
+    pageIndex: currentPage,
+    rectPt: { x, y, width, height },
+  });
+  redactDragStart = null;
+  statusBanner.textContent = `Added redaction box (${Math.round(width)}x${Math.round(height)}pt). Click Apply & Save PDF.`;
+  renderOverlays();
+});
+
+const btnPrev = el("button", { type: "button" }, ["Prev"]);
+btnPrev.addEventListener("click", () => {
+  if (currentPage > 0) {
+    currentPage -= 1;
+    void renderCurrent();
+  }
+});
+const btnNext = el("button", { type: "button" }, ["Next"]);
+btnNext.addEventListener("click", () => {
+  if (currentPage + 1 < totalPages) {
+    currentPage += 1;
+    void renderCurrent();
+  }
+});
+const btnFit = el("button", { type: "button" }, ["Fit Width"]);
+btnFit.addEventListener("click", () => {
+  const avail = Math.max(320, viewport.clientWidth - 44);
+  zoom = Math.min(2, Math.max(0.5, avail / pageWidthPt));
+  void renderCurrent();
+});
+const btnZoomOut = el("button", { type: "button" }, ["−"]);
+btnZoomOut.addEventListener("click", () => {
+  zoom = Math.max(0.4, zoom - 0.15);
+  void renderCurrent();
+});
+const btnZoomIn = el("button", { type: "button" }, ["+"]);
+btnZoomIn.addEventListener("click", () => {
+  zoom = Math.min(2.5, zoom + 0.15);
+  void renderCurrent();
+});
+
+const btnModeNote = el("button", { type: "button" }, ["Place Note"]);
+const btnModeRedact = el("button", { type: "button" }, ["Draw Redact"]);
+const syncToolMode = (next: "pan" | "note" | "redact") => {
+  toolMode = toolMode === next ? "pan" : next;
+  pageStage.setAttribute("data-tool", toolMode);
+  btnModeNote.setAttribute("data-active", String(toolMode === "note"));
+  btnModeRedact.setAttribute("data-active", String(toolMode === "redact"));
+};
+btnModeNote.addEventListener("click", () => syncToolMode("note"));
+btnModeRedact.addEventListener("click", () => syncToolMode("redact"));
+
+const btnApplyEdits = el("button", { type: "button", class: "btn-primary" }, [
+  "Apply & Save PDF",
+]);
+btnApplyEdits.addEventListener("click", async () => {
+  if (currentBytes.byteLength === 0) return;
+  let working = currentBytes;
+  if (pendingNotes.length > 0 || pendingRedacts.length > 0) {
+    const doc = await openPdf(working);
+    const byPage = new Map<number, PdfRectPt[]>();
+    for (const r of pendingRedacts) {
+      const list = byPage.get(r.pageIndex) ?? [];
+      list.push(r.rectPt);
+      byPage.set(r.pageIndex, list);
+    }
+    working = await doc.applyEditsAndExport({
+      saveMode: pendingRedacts.length > 0 ? "rewrite" : undefined,
+      annotations: pendingNotes.map((n, i) => ({
+        kind: "note" as const,
+        id: `vn-${Date.now()}-${i}`,
+        pageUid: `p${n.pageIndex}`,
+        pageIndex: n.pageIndex,
+        pointPt: n.pointPt,
+        content: n.text,
+        color: "#facc15",
+      })),
+      redactions: Array.from(byPage.entries()).map(([pIdx, rectsPt]) => ({
+        pageIndex: pIdx,
+        rectsPt,
+        fillColor: "#000000",
+      })),
+    });
+    await doc.dispose();
+  } else {
+    const opt = await optimizePdf(working, { preset: "web" });
+    working = opt.pdfBytes;
+  }
+  await loadPdf(working, "saved.pdf", false);
+});
+
+const btnToHtml = el("button", { type: "button" }, ["PDF → HTML"]);
+btnToHtml.addEventListener("click", async () => {
+  if (currentBytes.byteLength === 0) return;
+  const res = await convertPdfToHtml(currentBytes);
+  lastExportKind = "html";
+  lastExportText = res.html;
+  exportPreview.textContent = res.html;
+  statusBanner.textContent = `Exported HTML (${res.html.length} chars)`;
+});
+
+const btnToMd = el("button", { type: "button" }, ["PDF → Markdown"]);
+btnToMd.addEventListener("click", async () => {
+  if (currentBytes.byteLength === 0) return;
+  const res = await convertPdfToMarkdown(currentBytes);
+  lastExportKind = "md";
+  lastExportText = res.markdown;
+  exportPreview.textContent = res.markdown;
+  statusBanner.textContent = `Exported Markdown (${res.markdown.length} chars)`;
+});
+
+const btnDlExport = el("button", { type: "button" }, ["Download HTML/MD"]);
+btnDlExport.addEventListener("click", () => {
+  if (!lastExportText) return;
+  const bytes = new TextEncoder().encode(lastExportText);
+  downloadFileBytes(
+    bytes,
+    lastExportKind === "html" ? "export.html" : "export.md",
+    lastExportKind === "html" ? "text/html" : "text/markdown",
+  );
+});
+
+const btnDl = el("button", { type: "button" }, ["Download PDF"]);
 btnDl.addEventListener("click", () =>
-  downloadPdfBytes(currentBytes, "vanilla-output.pdf"),
+  downloadFileBytes(currentBytes, "vanilla-output.pdf", "application/pdf"),
 );
 
 searchInput.addEventListener("input", async () => {
@@ -170,7 +390,7 @@ const shell = el("main", { class: "workbench" }, [
       el("p", { class: "eyebrow" }, ["@zealakit/pdf · Vanilla TS Controller"]),
       el("h1", {}, ["PDF Enterprise Workbench"]),
       el("p", { class: "lede" }, [
-        "Local Rust/Wasm rendering, search, HTML-to-PDF, and optimization preloaded with _sample/sample (1).pdf.",
+        "Fit-Width viewer, interactive sticky notes & redactions, HTML/Markdown conversion, and optimization preloaded with _sample/sample (1).pdf.",
       ]),
     ]),
   ]),
@@ -180,7 +400,16 @@ const shell = el("main", { class: "workbench" }, [
       btnSample,
       btnGen,
       btnHtml,
-      btnNote,
+      btnPrev,
+      pagePill,
+      btnNext,
+      btnFit,
+      btnZoomOut,
+      zoomPill,
+      btnZoomIn,
+      btnModeNote,
+      btnModeRedact,
+      btnApplyEdits,
       btnDl,
       searchInput,
       matchPill,
@@ -192,6 +421,13 @@ const shell = el("main", { class: "workbench" }, [
     el("aside", { class: "panel" }, [
       el("h3", {}, ["Extracted Text"]),
       textPreview,
+      el("h3", { style: "margin-top: 14px;" }, ["PDF → HTML / Markdown"]),
+      el("div", { class: "toolbar-row", style: "margin-bottom: 8px;" }, [
+        btnToHtml,
+        btnToMd,
+        btnDlExport,
+      ]),
+      exportPreview,
     ]),
   ]),
 ]);

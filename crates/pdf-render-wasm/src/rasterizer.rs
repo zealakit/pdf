@@ -541,6 +541,7 @@ pub fn render_pdf_page(
             if let Some(annots) = pdict.get("Annots").and_then(|o| doc.resolve(o).as_array()) {
                 for a in annots {
                     if let Some(adict) = doc.resolve_dict(a) {
+                        let subtype = adict.get("Subtype").and_then(PdfObject::as_name);
                         if let Some(rect) = adict.get("Rect").and_then(|o| doc.resolve(o).as_array())
                         {
                             if rect.len() >= 4 {
@@ -548,24 +549,64 @@ pub fn render_pdf_page(
                                 let y0 = rect[1].as_f64().unwrap_or(0.0) as f32;
                                 let x1 = rect[2].as_f64().unwrap_or(0.0) as f32;
                                 let y1 = rect[3].as_f64().unwrap_or(0.0) as f32;
-                                if let Some(r) = tiny_skia::Rect::from_ltrb(
-                                    x0.min(x1),
-                                    y0.min(y1),
-                                    x0.max(x1),
-                                    y0.max(y1),
-                                ) {
+                                let min_x = x0.min(x1);
+                                let min_y = y0.min(y1);
+                                let max_x = x0.max(x1);
+                                let max_y = y0.max(y1);
+                                if subtype == Some("Text") {
+                                    // Draw a crisp sticky-note pin badge (20x20 pt)
+                                    let bw = (max_x - min_x).clamp(16.0, 22.0);
+                                    let bh = (max_y - min_y).clamp(16.0, 22.0);
+                                    if let Some(r) = tiny_skia::Rect::from_xywh(min_x, min_y, bw, bh) {
+                                        let mut pb = PathBuilder::new();
+                                        pb.push_rect(r);
+                                        if let Some(path) = pb.finish() {
+                                            let mut fill = Paint::default();
+                                            fill.set_color(Color::from_rgba8(250, 204, 21, 235));
+                                            pixmap.fill_path(&path, &fill, FillRule::Winding, xform, None);
+                                            let mut stroke_paint = Paint::default();
+                                            stroke_paint.set_color(Color::from_rgba8(161, 98, 7, 255));
+                                            pixmap.stroke_path(
+                                                &path,
+                                                &stroke_paint,
+                                                &Stroke { width: 1.5, ..Default::default() },
+                                                xform,
+                                                None,
+                                            );
+                                        }
+                                    }
+                                    // Draw horizontal note lines inside badge
+                                    let mut lpb = PathBuilder::new();
+                                    lpb.move_to(min_x + 4.0, min_y + bh * 0.65);
+                                    lpb.line_to(min_x + bw - 4.0, min_y + bh * 0.65);
+                                    lpb.move_to(min_x + 4.0, min_y + bh * 0.38);
+                                    lpb.line_to(min_x + bw - 6.0, min_y + bh * 0.38);
+                                    if let Some(lpath) = lpb.finish() {
+                                        let mut lpaint = Paint::default();
+                                        lpaint.set_color(Color::from_rgba8(113, 63, 18, 255));
+                                        pixmap.stroke_path(
+                                            &lpath,
+                                            &lpaint,
+                                            &Stroke { width: 1.4, ..Default::default() },
+                                            xform,
+                                            None,
+                                        );
+                                    }
+                                } else if let Some(r) = tiny_skia::Rect::from_ltrb(min_x, min_y, max_x, max_y) {
                                     let mut pb = PathBuilder::new();
                                     pb.push_rect(r);
                                     if let Some(path) = pb.finish() {
                                         let mut paint = Paint::default();
-                                        paint.set_color(Color::from_rgba8(255, 235, 59, 96));
-                                        pixmap.fill_path(
-                                            &path,
-                                            &paint,
-                                            FillRule::Winding,
-                                            xform,
-                                            None,
-                                        );
+                                        if subtype == Some("Stamp") {
+                                            paint.set_color(Color::from_rgba8(59, 130, 246, 56));
+                                            pixmap.fill_path(&path, &paint, FillRule::Winding, xform, None);
+                                            let mut sp = Paint::default();
+                                            sp.set_color(Color::from_rgba8(37, 99, 235, 220));
+                                            pixmap.stroke_path(&path, &sp, &Stroke { width: 1.5, ..Default::default() }, xform, None);
+                                        } else {
+                                            paint.set_color(Color::from_rgba8(255, 235, 59, 96));
+                                            pixmap.fill_path(&path, &paint, FillRule::Winding, xform, None);
+                                        }
                                     }
                                 }
                             }
@@ -652,7 +693,16 @@ fn draw_text_string(
     let mut paint = Paint::default();
     paint.set_color(fill_color);
 
-    for ch in text.chars() {
+    let expanded: String = text
+        .chars()
+        .flat_map(|c| match c {
+            '\u{FB01}' => vec!['f', 'i'],
+            '\u{FB02}' => vec!['f', 'l'],
+            _ => vec![c],
+        })
+        .collect();
+
+    for ch in expanded.chars() {
         let gid = face.glyph_index(ch).or_else(|| face.glyph_index('?'));
         if let Some(gid) = gid {
             let mut pb = PathBuilder::new();

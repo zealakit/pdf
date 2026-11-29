@@ -120,6 +120,15 @@ fn scrub_stream_bytes(stream: &[u8], rects: &[PdfRectPt]) -> Vec<u8> {
                     | "G"
                     | "k"
                     | "K"
+                    | "cs"
+                    | "CS"
+                    | "sc"
+                    | "SC"
+                    | "scn"
+                    | "SCN"
+                    | "BDC"
+                    | "BMC"
+                    | "EMC"
                     | "w"
                     | "J"
                     | "j"
@@ -242,12 +251,16 @@ fn scrub_stream_bytes(stream: &[u8], rects: &[PdfRectPt]) -> Vec<u8> {
                             height: rh.abs() * ctm[3].abs().max(1.0),
                         });
                     }
-                    "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" | "n" => {
+                    "n" => {
+                        pending_path_rects.clear();
+                    }
+                    "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
                         if pending_path_rects
                             .iter()
                             .any(|pb| rects.iter().any(|r| rects_intersect(pb, r)))
                         {
                             drop_op = true;
+                            out.push_str("n\n");
                         }
                         pending_path_rects.clear();
                     }

@@ -10,7 +10,11 @@ import {
   validatePdfArchival,
 } from "@zealakit/pdf";
 import { diffPdfs } from "@zealakit/pdf/diff";
-import { convertHtmlToPdfWithReport } from "@zealakit/pdf/html";
+import {
+  convertHtmlToPdfWithReport,
+  convertPdfToHtml,
+} from "@zealakit/pdf/html";
+import { convertPdfToMarkdown } from "@zealakit/pdf/markdown";
 import { renderPage } from "@zealakit/pdf/render";
 import {
   createWebCryptoSigner,
@@ -139,6 +143,13 @@ const pdfA = await convertToPdfA(sampleBytes, { profile: "PDF/A-2b" });
 const archival = await validatePdfArchival(pdfA.pdfBytes, {
   profile: "PDF/A-2b",
 });
+const exportedHtml = await convertPdfToHtml(sampleBytes, {
+  mode: "semantic",
+  standalone: true,
+});
+const exportedMd = await convertPdfToMarkdown(sampleBytes, {
+  includeFrontmatter: true,
+});
 
 console.log(
   JSON.stringify(
@@ -154,6 +165,8 @@ console.log(
           rendered.format === "png" ? rendered.data.byteLength : 0,
       },
       htmlPages: htmlReport.pageCount,
+      exportedHtmlChars: exportedHtml.html.length,
+      exportedMarkdownChars: exportedMd.markdown.length,
       diffIdentical: diff.identical,
       optimizedSavingsPct: Number((optimized.savingsRatio * 100).toFixed(1)),
       signatureCount: sigVerify.signatures.length,

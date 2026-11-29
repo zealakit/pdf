@@ -353,4 +353,55 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
       },
     },
   },
+  {
+    name: "pdf_to_markdown",
+    description:
+      "Convert bounded PDF page ranges into clean GitHub-Flavored Markdown (headings, de-hyphenated prose, exact-once pipe tables, lists, links, optional boilerplate stripping).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        pages: {
+          type: "array",
+          items: { type: "integer", minimum: 0 },
+          maxItems: 10,
+        },
+        startPage: { type: "integer", minimum: 0 },
+        endPage: { type: "integer", minimum: 0 },
+        stripHeadersFooters: { type: "boolean" },
+        includeFrontmatter: { type: "boolean" },
+        includePageMarkers: { type: "boolean" },
+        extractImages: { type: "boolean" },
+        password: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "pdf_to_html",
+    description:
+      "Convert bounded PDF page ranges into XSS-sanitized semantic HTML5 or layout-preserving positioned HTML.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        pages: {
+          type: "array",
+          items: { type: "integer", minimum: 0 },
+          maxItems: 10,
+        },
+        startPage: { type: "integer", minimum: 0 },
+        endPage: { type: "integer", minimum: 0 },
+        mode: { type: "string", enum: ["semantic", "layout"] },
+        standalone: { type: "boolean" },
+        stripHeadersFooters: { type: "boolean" },
+        extractImages: { type: "boolean" },
+        storeAsArtifact: { type: "boolean" },
+        password: { type: "string" },
+      },
+    },
+  },
 ];

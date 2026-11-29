@@ -1,9 +1,16 @@
+import { openPdf } from "../api.js";
 import {
   PdfError,
   type FontLoader,
   type FontSource,
   type GeneratePdfSpec,
   type PdfCallOptions,
+  type PdfDocumentHandle,
+  type PdfExportAsset,
+  type PdfExportImageMode,
+  type PdfExportWarning,
+  type PdfExportWarningCode,
+  type PdfInput,
   type PdfMetadata,
   type PdfPaginationPolicy,
 } from "../types.js";
@@ -197,4 +204,171 @@ export async function convertHtmlToPdf(
 ): Promise<Uint8Array> {
   const res = await convertHtmlToPdfWithReport(input, options);
   return res.pdfBytes;
+}
+
+export type {
+  PdfExportAsset,
+  PdfExportImageMode,
+  PdfExportWarning,
+  PdfExportWarningCode,
+};
+
+export type PdfToHtmlMode = "semantic" | "layout";
+
+export type PdfToHtmlOptions = PdfCallOptions & {
+  readonly password?: string | undefined;
+  readonly pages?: readonly number[] | undefined;
+  readonly startPage?: number | undefined;
+  readonly endPage?: number | undefined;
+  readonly mode?: PdfToHtmlMode | undefined;
+  readonly standalone?: boolean | undefined;
+  readonly title?: string | undefined;
+  readonly includeStyles?: boolean | undefined;
+  readonly classPrefix?: string | undefined;
+  readonly normalizeNfc?: boolean | undefined;
+  readonly dehyphenate?: boolean | undefined;
+  readonly stripHeadersFooters?: boolean | undefined;
+  readonly useOutlineHeadings?: boolean | undefined;
+  readonly clipToCropBox?: boolean | undefined;
+  readonly imageMode?: PdfExportImageMode | undefined;
+  readonly assetPathPrefix?: string | undefined;
+  readonly maxTotalAssetBytes?: number | undefined;
+  readonly maxInlineDataUrlBytes?: number | undefined;
+};
+
+export type PdfHtmlPage = {
+  readonly pageIndex: number;
+  readonly widthPt: number;
+  readonly heightPt: number;
+  readonly html: string;
+};
+
+export type PdfToHtmlResult = {
+  readonly html: string;
+  readonly css: string;
+  readonly title: string | null;
+  readonly pageCount: number;
+  readonly pages: readonly PdfHtmlPage[];
+  readonly assets: readonly PdfExportAsset[];
+  readonly warnings: readonly PdfExportWarning[];
+};
+
+type RawHtmlAssetMeta = {
+  readonly assetId: string;
+  readonly pageIndex: number;
+  readonly fileName: string;
+  readonly mimeType: "image/png" | "image/jpeg" | "image/webp";
+  readonly widthPx: number;
+  readonly heightPx: number;
+  readonly byteLength: number;
+};
+
+type RawHtmlMeta = {
+  readonly html: string;
+  readonly css: string;
+  readonly title: string | null;
+  readonly pageCount: number;
+  readonly pages: readonly PdfHtmlPage[];
+  readonly assets: readonly RawHtmlAssetMeta[];
+  readonly warnings: readonly PdfExportWarning[];
+};
+
+function isDocumentHandle(
+  input: PdfInput | PdfDocumentHandle,
+): input is PdfDocumentHandle {
+  return (
+    typeof input === "object" &&
+    input !== null &&
+    "id" in input &&
+    "inspect" in input
+  );
+}
+
+export async function convertPdfToHtml(
+  input: PdfInput | PdfDocumentHandle,
+  options?: PdfToHtmlOptions,
+): Promise<PdfToHtmlResult> {
+  if (options?.signal?.aborted) {
+    throw new PdfError(
+      "PDF1005_ABORTED",
+      "runtime",
+      "PDF-to-HTML conversion aborted.",
+      true,
+      { stage: "convertPdfToHtml" },
+    );
+  }
+  const owned: PdfDocumentHandle[] = [];
+  try {
+    const handle = isDocumentHandle(input)
+      ? input
+      : await openPdf(input, {
+          password: options?.password,
+          signal: options?.signal,
+          limits: options?.limits,
+        });
+    if (!isDocumentHandle(input)) {
+      owned.push(handle);
+    }
+
+    const res = await schedulePdfOp<{
+      readonly bytes: Uint8Array;
+      readonly meta: RawHtmlMeta;
+    }>(
+      "exportHtml",
+      {
+        handleId: Number(handle.id),
+        options: {
+          pages: options?.pages,
+          startPage: options?.startPage,
+          endPage: options?.endPage,
+          mode: options?.mode,
+          standalone: options?.standalone,
+          title: options?.title,
+          includeStyles: options?.includeStyles,
+          classPrefix: options?.classPrefix,
+          normalizeNfc: options?.normalizeNfc,
+          dehyphenate: options?.dehyphenate,
+          stripHeadersFooters: options?.stripHeadersFooters,
+          useOutlineHeadings: options?.useOutlineHeadings,
+          clipToCropBox: options?.clipToCropBox,
+          imageMode: options?.imageMode,
+          assetPathPrefix: options?.assetPathPrefix,
+          maxTotalAssetBytes: options?.maxTotalAssetBytes,
+          maxInlineDataUrlBytes: options?.maxInlineDataUrlBytes,
+        },
+      },
+      2,
+      options?.signal,
+    );
+
+    const assets: PdfExportAsset[] = [];
+    let offset = 0;
+    for (const m of res.meta.assets) {
+      const end = offset + m.byteLength;
+      assets.push({
+        assetId: m.assetId,
+        pageIndex: m.pageIndex,
+        fileName: m.fileName,
+        mimeType: m.mimeType,
+        widthPx: m.widthPx,
+        heightPx: m.heightPx,
+        bytes: res.bytes.slice(offset, end),
+      });
+      offset = end;
+    }
+
+    return {
+      html: res.meta.html,
+      css: res.meta.css,
+      title: res.meta.title,
+      pageCount: res.meta.pageCount,
+      pages: res.meta.pages,
+      assets,
+      warnings: res.meta.warnings,
+    };
+  } finally {
+    for (const h of owned) {
+      await h.dispose();
+    }
+  }
 }

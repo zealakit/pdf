@@ -700,6 +700,193 @@ export function createPdfToolExecutor(
             data: report,
           };
         }
+        case "pdf_to_markdown": {
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const doc = await openPdf(bytes, { password, limits });
+          try {
+            const reqPages = Array.isArray(args["pages"])
+              ? (args["pages"] as number[]).slice(0, maxPagesPerExtract)
+              : undefined;
+            const startPage =
+              typeof args["startPage"] === "number"
+                ? Math.max(0, Math.floor(args["startPage"]))
+                : 0;
+            const endPage =
+              typeof args["endPage"] === "number"
+                ? Math.min(
+                    Math.floor(args["endPage"]),
+                    startPage + maxPagesPerExtract - 1,
+                    Math.max(0, doc.pageCount - 1),
+                  )
+                : Math.min(
+                    startPage + maxPagesPerExtract - 1,
+                    Math.max(0, doc.pageCount - 1),
+                  );
+            const extractImages = args["extractImages"] === true;
+            const { convertPdfToMarkdown } =
+              await import("../markdown/index.js");
+            const res = await convertPdfToMarkdown(doc, {
+              pages: reqPages,
+              startPage: reqPages === undefined ? startPage : undefined,
+              endPage: reqPages === undefined ? endPage : undefined,
+              stripHeadersFooters:
+                typeof args["stripHeadersFooters"] === "boolean"
+                  ? args["stripHeadersFooters"]
+                  : true,
+              includeFrontmatter:
+                typeof args["includeFrontmatter"] === "boolean"
+                  ? args["includeFrontmatter"]
+                  : undefined,
+              includePageMarkers:
+                typeof args["includePageMarkers"] === "boolean"
+                  ? args["includePageMarkers"]
+                  : true,
+              imageMode: extractImages ? "extract" : "placeholder",
+            });
+            const assetRefs = [];
+            if (extractImages) {
+              for (const asset of res.assets) {
+                const outputRef = await host.putBytes(
+                  asset.bytes,
+                  asset.mimeType,
+                );
+                assetRefs.push({
+                  assetId: asset.assetId,
+                  pageIndex: asset.pageIndex,
+                  fileName: asset.fileName,
+                  mimeType: asset.mimeType,
+                  widthPx: asset.widthPx,
+                  heightPx: asset.heightPx,
+                  outputRef,
+                });
+              }
+            }
+            const charsTruncated = res.markdown.length > maxTextChars;
+            const markdown = charsTruncated
+              ? res.markdown.slice(0, maxTextChars)
+              : res.markdown;
+            const lastRenderedPage =
+              res.pages[res.pages.length - 1]?.pageIndex ?? startPage;
+            const pagesTruncated =
+              reqPages === undefined && lastRenderedPage + 1 < doc.pageCount;
+            return {
+              ok: true,
+              data: {
+                markdown,
+                frontmatter: res.frontmatter,
+                pages: res.pages,
+                assetRefs: extractImages ? assetRefs : undefined,
+                warnings: res.warnings,
+                truncated: charsTruncated || pagesTruncated,
+                nextPageIndex:
+                  charsTruncated || pagesTruncated
+                    ? lastRenderedPage + 1
+                    : null,
+              },
+            };
+          } finally {
+            await doc.dispose();
+          }
+        }
+        case "pdf_to_html": {
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const doc = await openPdf(bytes, { password, limits });
+          try {
+            const reqPages = Array.isArray(args["pages"])
+              ? (args["pages"] as number[]).slice(0, maxPagesPerExtract)
+              : undefined;
+            const startPage =
+              typeof args["startPage"] === "number"
+                ? Math.max(0, Math.floor(args["startPage"]))
+                : 0;
+            const endPage =
+              typeof args["endPage"] === "number"
+                ? Math.min(
+                    Math.floor(args["endPage"]),
+                    startPage + maxPagesPerExtract - 1,
+                    Math.max(0, doc.pageCount - 1),
+                  )
+                : Math.min(
+                    startPage + maxPagesPerExtract - 1,
+                    Math.max(0, doc.pageCount - 1),
+                  );
+            const extractImages = args["extractImages"] === true;
+            const storeAsArtifact = args["storeAsArtifact"] === true;
+            const { convertPdfToHtml } = await import("../html/index.js");
+            const res = await convertPdfToHtml(doc, {
+              pages: reqPages,
+              startPage: reqPages === undefined ? startPage : undefined,
+              endPage: reqPages === undefined ? endPage : undefined,
+              mode:
+                args["mode"] === "layout" || args["mode"] === "semantic"
+                  ? args["mode"]
+                  : undefined,
+              standalone:
+                typeof args["standalone"] === "boolean"
+                  ? args["standalone"]
+                  : undefined,
+              stripHeadersFooters:
+                typeof args["stripHeadersFooters"] === "boolean"
+                  ? args["stripHeadersFooters"]
+                  : undefined,
+              imageMode: extractImages ? "extract" : "placeholder",
+            });
+            const assetRefs = [];
+            if (extractImages) {
+              for (const asset of res.assets) {
+                const outputRef = await host.putBytes(
+                  asset.bytes,
+                  asset.mimeType,
+                );
+                assetRefs.push({
+                  assetId: asset.assetId,
+                  pageIndex: asset.pageIndex,
+                  fileName: asset.fileName,
+                  mimeType: asset.mimeType,
+                  widthPx: asset.widthPx,
+                  heightPx: asset.heightPx,
+                  outputRef,
+                });
+              }
+            }
+            const oversized = res.html.length > maxTextChars;
+            let outputRef: string | undefined;
+            if (storeAsArtifact || oversized) {
+              outputRef = await host.putBytes(
+                new TextEncoder().encode(res.html),
+                "text/html",
+              );
+            }
+            const lastRenderedPage =
+              res.pages[res.pages.length - 1]?.pageIndex ?? startPage;
+            const pagesTruncated =
+              reqPages === undefined && lastRenderedPage + 1 < doc.pageCount;
+            return {
+              ok: true,
+              data: {
+                html: oversized
+                  ? res.html.slice(0, maxTextChars)
+                  : storeAsArtifact
+                    ? undefined
+                    : res.html,
+                outputRef,
+                css: res.css,
+                pageCount: res.pageCount,
+                assetRefs: extractImages ? assetRefs : undefined,
+                warnings: res.warnings,
+                truncated: oversized || pagesTruncated,
+                nextPageIndex:
+                  oversized || pagesTruncated ? lastRenderedPage + 1 : null,
+              },
+            };
+          } finally {
+            await doc.dispose();
+          }
+        }
         default:
           throw new PdfError(
             "PDF1006_INVALID_TOOL_ARGS",
@@ -773,6 +960,8 @@ const READ_ONLY_TOOLS = new Set([
   "pdf_extract_text",
   "pdf_search",
   "pdf_extract_tables",
+  "pdf_to_markdown",
+  "pdf_to_html",
   "pdf_get_fields",
   "pdf_get_annotations",
   "pdf_render_pages",

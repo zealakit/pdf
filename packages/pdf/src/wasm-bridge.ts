@@ -128,6 +128,16 @@ type WasmExports = {
     optsPtr: number,
     optsLen: number,
   ) => number;
+  readonly pdf_export_html: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_export_markdown: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
 };
 
 let coreExports: WasmExports | null = null;
@@ -469,7 +479,12 @@ export async function callCoreTwoHandlesOptsJson<T>(
 }
 
 export async function callCoreHandleOptsBytesAndMeta<T>(
-  fnName: "pdf_optimize_pdf" | "pdf_sign_prepare" | "pdf_convert_pdf_a",
+  fnName:
+    | "pdf_optimize_pdf"
+    | "pdf_sign_prepare"
+    | "pdf_convert_pdf_a"
+    | "pdf_export_html"
+    | "pdf_export_markdown",
   handleId: number,
   opts: unknown,
 ): Promise<{ readonly bytes: Uint8Array; readonly meta: T }> {

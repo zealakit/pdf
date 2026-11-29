@@ -10,5 +10,6 @@ Zero-dependency Rust/Wasm PDF parser, extractor, manipulator, form filler, gener
 ## Subpath & Tính năng
 
 - `@zealakit/pdf`: `openPdf`, `inspectPdf`, `generatePdf`, `applyEditsAndExport`, `getAnnotations`, `getPageImages`, `exportDocumentToPdf`, `exportTableToPdf`, điền biểu mẫu, tách/gộp trang và trích xuất văn bản/ảnh.
-- `@zealakit/pdf/html`: `convertHtmlToPdf` và `convertHtmlToPdfWithReport` chuyển đổi HTML/DOM sang PDF vector giữ nguyên kiểu dáng và phân trang thông minh.
-- `@zealakit/pdf/tools`: Lược đồ và bộ xử lý công cụ AI.
+- `@zealakit/pdf/html`: `convertHtmlToPdf`, `convertHtmlToPdfWithReport` và `convertPdfToHtml` chuyển đổi HTML <-> PDF hai chiều giữ nguyên kiểu dáng và an toàn XSS.
+- `@zealakit/pdf/markdown`: `convertPdfToMarkdown` tái cấu trúc GitHub-Flavored Markdown tối ưu cho RAG/LLM với khử header/footer lặp và bảng GFM chính xác.
+- `@zealakit/pdf/tools`: 20 lược đồ công cụ AI (`pdf_to_markdown`, `pdf_to_html`, v.v.) và bộ xử lý.

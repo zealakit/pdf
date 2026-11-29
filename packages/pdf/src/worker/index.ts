@@ -190,6 +190,18 @@ export async function dispatchWorkerOp(
         p["handleId"] as number,
         p["options"] ?? {},
       );
+    case "exportHtml":
+      return callCoreHandleOptsBytesAndMeta(
+        "pdf_export_html",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
+    case "exportMarkdown":
+      return callCoreHandleOptsBytesAndMeta(
+        "pdf_export_markdown",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
     default:
       throw new PdfError(
         "PDF1006_INVALID_TOOL_ARGS",

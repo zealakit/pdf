@@ -31,11 +31,13 @@ if (
   coreCode.includes("pdf_render_wasm") ||
   coreCode.includes("registerPdfRasterizerAdapter") ||
   coreCode.includes("convertHtmlToPdf") ||
+  coreCode.includes("convertPdfToHtml") ||
+  coreCode.includes("convertPdfToMarkdown") ||
   coreCode.includes("verifySignatureWithWebCrypto") ||
   coreCode.includes("signPdfCryptographic")
 ) {
   console.error(
-    "validate-tree-shaking: root @zealakit/pdf pulled ./render, ./html, or ./sign symbols!",
+    "validate-tree-shaking: root @zealakit/pdf pulled ./render, ./html, ./markdown, or ./sign symbols!",
   );
   process.exit(1);
 }

@@ -33,6 +33,9 @@ if (existsSync(pdfRootIndex)) {
   if (rootText.includes("./html")) {
     failures.push("packages/pdf/src/index.ts must NEVER import ./html");
   }
+  if (rootText.includes("./markdown")) {
+    failures.push("packages/pdf/src/index.ts must NEVER import ./markdown");
+  }
 }
 
 for (const fw of ["vanilla", "react", "vue", "svelte"]) {

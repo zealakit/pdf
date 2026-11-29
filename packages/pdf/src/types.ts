@@ -752,3 +752,32 @@ export type PdfDocumentHandle = {
   dispose(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 };
+
+export type PdfExportImageMode =
+  | "extract"
+  | "placeholder"
+  | "data-url"
+  | "none";
+
+export type PdfExportWarningCode =
+  | "asset-limit-reached"
+  | "scanned-page-no-text"
+  | "unsafe-link-stripped"
+  | "font-style-inferred"
+  | "oversized-table-fallback";
+
+export type PdfExportWarning = {
+  readonly code: PdfExportWarningCode;
+  readonly pageIndex: number;
+  readonly message: string;
+};
+
+export type PdfExportAsset = {
+  readonly assetId: string;
+  readonly pageIndex: number;
+  readonly fileName: string;
+  readonly mimeType: "image/png" | "image/jpeg" | "image/webp";
+  readonly widthPx: number;
+  readonly heightPx: number;
+  readonly bytes: Uint8Array;
+};

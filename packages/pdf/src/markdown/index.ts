@@ -1,0 +1,181 @@
+import { openPdf } from "../api.js";
+import {
+  PdfError,
+  type PdfCallOptions,
+  type PdfDocumentHandle,
+  type PdfExportAsset,
+  type PdfExportImageMode,
+  type PdfExportWarning,
+  type PdfExportWarningCode,
+  type PdfInput,
+} from "../types.js";
+import { schedulePdfOp } from "../worker-scheduler.js";
+
+export type {
+  PdfExportAsset,
+  PdfExportImageMode,
+  PdfExportWarning,
+  PdfExportWarningCode,
+};
+
+export type PdfToMarkdownOptions = PdfCallOptions & {
+  readonly password?: string | undefined;
+  readonly pages?: readonly number[] | undefined;
+  readonly startPage?: number | undefined;
+  readonly endPage?: number | undefined;
+  readonly includeFrontmatter?: boolean | undefined;
+  readonly includePageMarkers?: boolean | undefined;
+  readonly pageMarkerFormat?: "comment" | "hr" | "none" | undefined;
+  readonly normalizeNfc?: boolean | undefined;
+  readonly dehyphenate?: boolean | undefined;
+  readonly stripHeadersFooters?: boolean | undefined;
+  readonly useOutlineHeadings?: boolean | undefined;
+  readonly baseHeadingLevel?: 1 | 2 | 3 | undefined;
+  readonly detectCodeBlocks?: boolean | undefined;
+  readonly imageMode?: PdfExportImageMode | undefined;
+  readonly assetPathPrefix?: string | undefined;
+  readonly maxTotalAssetBytes?: number | undefined;
+  readonly maxInlineDataUrlBytes?: number | undefined;
+};
+
+export type PdfMarkdownPage = {
+  readonly pageIndex: number;
+  readonly markdown: string;
+  readonly wordCount: number;
+  readonly headingCount: number;
+  readonly tableCount: number;
+  readonly imageCount: number;
+};
+
+export type PdfToMarkdownResult = {
+  readonly markdown: string;
+  readonly frontmatter: Readonly<Record<string, string | number>> | null;
+  readonly pageCount: number;
+  readonly pages: readonly PdfMarkdownPage[];
+  readonly assets: readonly PdfExportAsset[];
+  readonly warnings: readonly PdfExportWarning[];
+};
+
+type RawAssetMeta = {
+  readonly assetId: string;
+  readonly pageIndex: number;
+  readonly fileName: string;
+  readonly mimeType: "image/png" | "image/jpeg" | "image/webp";
+  readonly widthPx: number;
+  readonly heightPx: number;
+  readonly byteLength: number;
+};
+
+type RawMarkdownMeta = {
+  readonly markdown: string;
+  readonly frontmatter: Readonly<Record<string, string | number>> | null;
+  readonly pageCount: number;
+  readonly pages: readonly PdfMarkdownPage[];
+  readonly assets: readonly RawAssetMeta[];
+  readonly warnings: readonly PdfExportWarning[];
+};
+
+function isDocumentHandle(
+  input: PdfInput | PdfDocumentHandle,
+): input is PdfDocumentHandle {
+  return (
+    typeof input === "object" &&
+    input !== null &&
+    "id" in input &&
+    "inspect" in input
+  );
+}
+
+function unpackAssets(
+  packed: Uint8Array,
+  metas: readonly RawAssetMeta[],
+): readonly PdfExportAsset[] {
+  const out: PdfExportAsset[] = [];
+  let offset = 0;
+  for (const m of metas) {
+    const end = offset + m.byteLength;
+    const bytes = packed.slice(offset, end);
+    offset = end;
+    out.push({
+      assetId: m.assetId,
+      pageIndex: m.pageIndex,
+      fileName: m.fileName,
+      mimeType: m.mimeType,
+      widthPx: m.widthPx,
+      heightPx: m.heightPx,
+      bytes,
+    });
+  }
+  return out;
+}
+
+export async function convertPdfToMarkdown(
+  input: PdfInput | PdfDocumentHandle,
+  options?: PdfToMarkdownOptions,
+): Promise<PdfToMarkdownResult> {
+  if (options?.signal?.aborted) {
+    throw new PdfError(
+      "PDF1005_ABORTED",
+      "runtime",
+      "PDF-to-Markdown conversion aborted.",
+      true,
+      { stage: "convertPdfToMarkdown" },
+    );
+  }
+  const owned: PdfDocumentHandle[] = [];
+  try {
+    const handle = isDocumentHandle(input)
+      ? input
+      : await openPdf(input, {
+          password: options?.password,
+          signal: options?.signal,
+          limits: options?.limits,
+        });
+    if (!isDocumentHandle(input)) {
+      owned.push(handle);
+    }
+
+    const res = await schedulePdfOp<{
+      readonly bytes: Uint8Array;
+      readonly meta: RawMarkdownMeta;
+    }>(
+      "exportMarkdown",
+      {
+        handleId: Number(handle.id),
+        options: {
+          pages: options?.pages,
+          startPage: options?.startPage,
+          endPage: options?.endPage,
+          includeFrontmatter: options?.includeFrontmatter,
+          includePageMarkers: options?.includePageMarkers,
+          pageMarkerFormat: options?.pageMarkerFormat,
+          normalizeNfc: options?.normalizeNfc,
+          dehyphenate: options?.dehyphenate,
+          stripHeadersFooters: options?.stripHeadersFooters,
+          useOutlineHeadings: options?.useOutlineHeadings,
+          baseHeadingLevel: options?.baseHeadingLevel,
+          detectCodeBlocks: options?.detectCodeBlocks,
+          imageMode: options?.imageMode,
+          assetPathPrefix: options?.assetPathPrefix,
+          maxTotalAssetBytes: options?.maxTotalAssetBytes,
+          maxInlineDataUrlBytes: options?.maxInlineDataUrlBytes,
+        },
+      },
+      2,
+      options?.signal,
+    );
+
+    return {
+      markdown: res.meta.markdown,
+      frontmatter: res.meta.frontmatter,
+      pageCount: res.meta.pageCount,
+      pages: res.meta.pages,
+      assets: unpackAssets(res.bytes, res.meta.assets),
+      warnings: res.meta.warnings,
+    };
+  } finally {
+    for (const h of owned) {
+      await h.dispose();
+    }
+  }
+}

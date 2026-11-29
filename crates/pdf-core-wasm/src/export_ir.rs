@@ -775,15 +775,26 @@ pub fn build_export_ir(
             }
         }
 
-        // Group body_runs into visual lines
+        // Group body_runs into visual lines (inserting spaces on X-gaps between adjacent runs)
         let mut lines: Vec<Vec<ExportRun>> = Vec::new();
         for run in body_runs {
             if let Some(last_line) = lines.last_mut() {
                 let prev = &last_line[0];
                 let tol = 0.35 * prev.font_size_pt.max(run.font_size_pt);
-                if (prev.rect_pt.y - run.rect_pt.y).abs() <= tol
-                    && (run.rect_pt.x - (last_line.last().map(|r| r.rect_pt.x + r.rect_pt.width).unwrap_or(0.0))).abs() < 80.0
-                {
+                let prev_right = last_line
+                    .last()
+                    .map(|r| r.rect_pt.x + r.rect_pt.width)
+                    .unwrap_or(0.0);
+                let gap = run.rect_pt.x - prev_right;
+                if (prev.rect_pt.y - run.rect_pt.y).abs() <= tol && gap.abs() < 80.0 {
+                    if let Some(last_r) = last_line.last_mut() {
+                        if gap > last_r.font_size_pt * 0.18
+                            && !last_r.text.ends_with(' ')
+                            && !run.text.starts_with(' ')
+                        {
+                            last_r.text.push(' ');
+                        }
+                    }
                     last_line.push(run);
                     continue;
                 }

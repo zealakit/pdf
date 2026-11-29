@@ -225,3 +225,32 @@ fn ec_pdf_44_46_rotated_layout_and_markdown_escaping() {
     assert!(md_res.markdown.contains("\\# Literal hash prose"));
     assert!(md_res.markdown.contains("(https://zealakit.dev/docs)"));
 }
+
+#[test]
+fn tm_scaled_font_sizes_and_paragraph_reflow_work_accurately() {
+    let bytes = build_minimal_pdf(&[(
+        "BT /F1 1 Tf 24 0 0 24 72 720 Tm (Sample Title) Tj 12 0 0 12 72 680 Tm (First line of body) Tj 12 0 0 12 72 666 Tm (second line merged.) Tj ET",
+        0,
+        None,
+    )]);
+    let h = open_document(&bytes, &OpenOptions::default()).expect("open");
+    let (_, md_res) = with_handle(h, |ctx| {
+        export_pdf_to_markdown(ctx, &PdfToMarkdownOpts::default())
+    })
+    .expect("md");
+    assert!(md_res.markdown.contains("# Sample Title"));
+    assert!(md_res.markdown.contains("First line of body second line merged."));
+
+    let (_, html_res) = with_handle(h, |ctx| {
+        export_pdf_to_html(
+            ctx,
+            &PdfToHtmlOpts {
+                mode: Some("layout".to_string()),
+                ..Default::default()
+            },
+        )
+    })
+    .expect("layout");
+    assert!(html_res.html.contains("font-size:24.00pt"));
+    assert!(html_res.html.contains("font-size:12.00pt"));
+}

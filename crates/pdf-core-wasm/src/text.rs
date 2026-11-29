@@ -90,11 +90,39 @@ pub fn resolve_page_indices(
 struct FontMap {
     to_unicode: BTreeMap<u32, String>,
     is_two_byte: bool,
+    is_mac_roman: bool,
+}
+
+fn decode_mac_roman_byte(b: u8) -> &'static str {
+    match b {
+        0xA5 => "•",
+        0xD0 => "–",
+        0xD1 => "—",
+        0xD2 => "“",
+        0xD3 => "”",
+        0xD4 => "‘",
+        0xD5 => "’",
+        0xDE => "fi",
+        0xDF => "fl",
+        _ => "",
+    }
 }
 
 impl FontMap {
     fn decode_bytes(&self, bytes: &[u8]) -> String {
         if self.to_unicode.is_empty() {
+            if self.is_mac_roman {
+                let mut out = String::with_capacity(bytes.len());
+                for &b in bytes {
+                    let mapped = decode_mac_roman_byte(b);
+                    if !mapped.is_empty() {
+                        out.push_str(mapped);
+                    } else {
+                        out.push(char::from(b));
+                    }
+                }
+                return out;
+            }
             return decode_pdf_text_string(bytes);
         }
         let mut out = String::new();
@@ -173,6 +201,7 @@ fn parse_tounicode_cmap(cmap: &[u8]) -> FontMap {
     FontMap {
         to_unicode: map,
         is_two_byte,
+        is_mac_roman: false,
     }
 }
 
@@ -243,6 +272,18 @@ fn build_page_font_maps(
                     FontMap {
                         to_unicode: BTreeMap::new(),
                         is_two_byte: true,
+                        is_mac_roman: false,
+                    },
+                );
+            } else if fdict.get("Encoding").and_then(PdfObject::as_name)
+                == Some("MacRomanEncoding")
+            {
+                maps.insert(
+                    name.clone(),
+                    FontMap {
+                        to_unicode: BTreeMap::new(),
+                        is_two_byte: false,
+                        is_mac_roman: true,
                     },
                 );
             }
@@ -860,17 +901,14 @@ fn parse_styled_text_operators(
     let mut operands: Vec<PdfObject> = Vec::new();
     let mut ctm_stack: Vec<([f64; 6], String)> =
         vec![([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], "#000000".to_string())];
-    let mut tx = 0.0f64;
-    let mut ty = 0.0f64;
-    let mut line_x = 0.0f64;
-    let mut line_y = 0.0f64;
+    let mut tm: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut tlm: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let mut leading = 12.0f64;
     let mut font_size = 12.0f64;
     let mut current_font = String::new();
 
     let push_span = |text: String,
-                     x: f64,
-                     y: f64,
+                     tm_cur: [f64; 6],
                      fs: f64,
                      font_key: &str,
                      ctm: [f64; 6],
@@ -879,21 +917,24 @@ fn parse_styled_text_operators(
         if text.is_empty() {
             return;
         }
-        let w = (text.chars().count() as f64) * fs * 0.5;
-        let gx = ctm[0] * x + ctm[2] * y + ctm[4];
-        let gy = ctm[1] * x + ctm[3] * y + ctm[5];
-        let scale_x = ctm[0].hypot(ctm[1]).max(0.01);
-        let scale_y = ctm[2].hypot(ctm[3]).max(0.01);
+        let tm_scale_x = tm_cur[0].hypot(tm_cur[1]).max(0.01);
+        let tm_scale_y = tm_cur[2].hypot(tm_cur[3]).max(0.01);
+        let ctm_scale_x = ctm[0].hypot(ctm[1]).max(0.01);
+        let ctm_scale_y = ctm[2].hypot(ctm[3]).max(0.01);
+        let eff_fs = (fs * tm_scale_y * ctm_scale_y).max(1.0);
+        let w = (text.chars().count() as f64) * fs * 0.5 * tm_scale_x * ctm_scale_x;
+        let gx = ctm[0] * tm_cur[4] + ctm[2] * tm_cur[5] + ctm[4];
+        let gy = ctm[1] * tm_cur[4] + ctm[3] * tm_cur[5] + ctm[5];
         let st = font_styles.get(font_key).cloned().unwrap_or_default();
         out.push(StyledSpan {
             text,
             rect_pt: PdfRectPt {
                 x: gx,
                 y: gy,
-                width: w * scale_x,
-                height: fs * scale_y,
+                width: w,
+                height: eff_fs,
             },
-            font_size_pt: fs * scale_y,
+            font_size_pt: eff_fs,
             font_name: if st.family.is_empty() {
                 "sans-serif".to_string()
             } else {
@@ -978,10 +1019,8 @@ fn parse_styled_text_operators(
                     continue;
                 }
                 "BT" => {
-                    tx = 0.0;
-                    ty = 0.0;
-                    line_x = 0.0;
-                    line_y = 0.0;
+                    tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                    tlm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
                     operands.clear();
                     continue;
                 }
@@ -995,7 +1034,7 @@ fn parse_styled_text_operators(
                             current_font = fname.to_string();
                         }
                         if let Some(sz) = operands[operands.len() - 1].as_f64() {
-                            font_size = sz.abs().max(1.0);
+                            font_size = sz.abs().max(0.1);
                         }
                     }
                     operands.clear();
@@ -1015,38 +1054,42 @@ fn parse_styled_text_operators(
                         if op == "TD" {
                             leading = -dy;
                         }
-                        line_x += dx;
-                        line_y += dy;
-                        tx = line_x;
-                        ty = line_y;
+                        tlm[4] += dx * tlm[0] + dy * tlm[2];
+                        tlm[5] += dx * tlm[1] + dy * tlm[3];
+                        tm = tlm;
                     }
                     operands.clear();
                     continue;
                 }
                 "Tm" => {
                     if operands.len() >= 6 {
-                        let e = operands[operands.len() - 2].as_f64().unwrap_or(0.0);
-                        let f = operands[operands.len() - 1].as_f64().unwrap_or(0.0);
-                        line_x = e;
-                        line_y = f;
-                        tx = e;
-                        ty = f;
+                        let n = operands.len();
+                        let a = operands[n - 6].as_f64().unwrap_or(1.0);
+                        let b = operands[n - 5].as_f64().unwrap_or(0.0);
+                        let c = operands[n - 4].as_f64().unwrap_or(0.0);
+                        let d = operands[n - 3].as_f64().unwrap_or(1.0);
+                        let e = operands[n - 2].as_f64().unwrap_or(0.0);
+                        let f = operands[n - 1].as_f64().unwrap_or(0.0);
+                        tlm = [a, b, c, d, e, f];
+                        tm = tlm;
                     }
                     operands.clear();
                     continue;
                 }
                 "T*" => {
-                    line_y -= leading;
-                    tx = line_x;
-                    ty = line_y;
+                    let dy = -leading;
+                    tlm[4] += dy * tlm[2];
+                    tlm[5] += dy * tlm[3];
+                    tm = tlm;
                     operands.clear();
                     continue;
                 }
                 "Tj" | "'" | "\"" => {
                     if op == "'" || op == "\"" {
-                        line_y -= leading;
-                        tx = line_x;
-                        ty = line_y;
+                        let dy = -leading;
+                        tlm[4] += dy * tlm[2];
+                        tlm[5] += dy * tlm[3];
+                        tm = tlm;
                     }
                     if let Some(PdfObject::Str(bytes)) = operands.last() {
                         let text = decode_with_font(bytes, font_maps.get(&current_font));
@@ -1055,8 +1098,9 @@ fn parse_styled_text_operators(
                             .cloned()
                             .unwrap_or(([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], "#000000".to_string()));
                         let adv = (text.chars().count() as f64) * font_size * 0.5;
-                        push_span(text, tx, ty, font_size, &current_font, ctm, &col, out);
-                        tx += adv;
+                        push_span(text, tm, font_size, &current_font, ctm, &col, out);
+                        tm[4] += adv * tm[0];
+                        tm[5] += adv * tm[1];
                     }
                     operands.clear();
                     continue;
@@ -1083,8 +1127,9 @@ fn parse_styled_text_operators(
                             .cloned()
                             .unwrap_or(([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], "#000000".to_string()));
                         let adv = (combined.chars().count() as f64) * font_size * 0.5;
-                        push_span(combined, tx, ty, font_size, &current_font, ctm, &col, out);
-                        tx += adv;
+                        push_span(combined, tm, font_size, &current_font, ctm, &col, out);
+                        tm[4] += adv * tm[0];
+                        tm[5] += adv * tm[1];
                     }
                     operands.clear();
                     continue;
@@ -1194,10 +1239,19 @@ pub(crate) fn extract_styled_page_spans(
         );
     }
 
-    if normalize_nfc {
-        for sp in &mut spans {
-            sp.text = sp.text.nfc().collect();
-        }
+    for sp in &mut spans {
+        let expanded = sp
+            .text
+            .replace('\u{FB00}', "ff")
+            .replace('\u{FB01}', "fi")
+            .replace('\u{FB02}', "fl")
+            .replace('\u{FB03}', "ffi")
+            .replace('\u{FB04}', "ffl");
+        sp.text = if normalize_nfc {
+            expanded.nfc().collect()
+        } else {
+            expanded
+        };
     }
     spans.retain(|s| !s.text.is_empty());
     Ok(spans)

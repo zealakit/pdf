@@ -1141,14 +1141,24 @@ export function App() {
                 <div className="toolbar-row">
                   <button
                     type="button"
-                    onClick={() =>
-                      downloadPdfBytes(
-                        new TextEncoder().encode(exportedText.content),
+                    onClick={() => {
+                      const mime =
+                        exportedText.kind === "html"
+                          ? "text/html;charset=utf-8"
+                          : "text/markdown;charset=utf-8";
+                      const blob = new Blob([exportedText.content], {
+                        type: mime,
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download =
                         exportedText.kind === "html"
                           ? "exported.html"
-                          : "exported.md",
-                      )
-                    }
+                          : "exported.md";
+                      a.click();
+                      setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    }}
                   >
                     Download .{exportedText.kind}
                   </button>

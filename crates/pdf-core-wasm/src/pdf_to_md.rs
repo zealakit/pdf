@@ -100,17 +100,21 @@ fn escape_md_prose_line_start(line: &str) -> String {
 fn render_inline_runs_md(runs: &[ExportRun]) -> String {
     let mut out = String::new();
     for r in runs {
-        let trimmed_check = r.text.trim();
-        if trimmed_check.is_empty() {
+        let trimmed = r.text.trim();
+        if trimmed.is_empty() {
             out.push_str(&r.text);
             continue;
         }
+        let lead_len = r.text.len() - r.text.trim_start().len();
+        let trail_start = r.text.trim_end().len();
+        let lead = &r.text[..lead_len];
+        let trail = &r.text[trail_start..];
         let mut inner = if r.monospace {
-            let max_ticks = max_backtick_run(&r.text);
+            let max_ticks = max_backtick_run(trimmed);
             let fence = "`".repeat(max_ticks + 1);
-            format!("{fence}{}{fence}", r.text)
+            format!("{fence}{trimmed}{fence}")
         } else {
-            escape_md_inline(&r.text)
+            escape_md_inline(trimmed)
         };
         if !r.monospace {
             if r.italic {
@@ -125,7 +129,9 @@ fn render_inline_runs_md(runs: &[ExportRun]) -> String {
                 inner = format!("[{inner}]({href})");
             }
         }
+        out.push_str(lead);
         out.push_str(&inner);
+        out.push_str(trail);
     }
     out
 }

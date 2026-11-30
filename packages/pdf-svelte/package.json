@@ -58,7 +58,7 @@
     "@zealakit/pdf": "workspace:*",
     "@zealakit/pdf-conformance": "workspace:*",
     "@zealakit/pdf-ui-core": "workspace:*",
-    "@zealakit/ui-engine": "link:../../../../../starup-projects/ui-engine",
+    "@zealakit/ui-engine": "^1.0.0-beta.1",
     "happy-dom": "^21.0.4",
     "svelte": "^5.19.0",
     "svelte-check": "^4.1.0"

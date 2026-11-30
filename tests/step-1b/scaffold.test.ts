@@ -16,10 +16,7 @@ describe("step-1b pdf scaffold invariants", () => {
     };
     assert.equal(pkg.version, "1.0.0-beta.1");
     assert.equal(pkg.private, true);
-    assert.equal(
-      pkg.devDependencies["@zealakit/ui-engine"],
-      "link:../../../starup-projects/ui-engine",
-    );
+    assert.equal(pkg.devDependencies["@zealakit/ui-engine"], "^1.0.0-beta.1");
 
     const cargo = readFileSync(path.join(root, "Cargo.toml"), "utf8");
     assert.match(cargo, /version\s*=\s*"1\.0\.0-beta\.1"/);

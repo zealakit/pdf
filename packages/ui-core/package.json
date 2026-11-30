@@ -31,7 +31,7 @@
   },
   "dependencies": {
     "@zealakit/pdf": "workspace:*",
-    "@zealakit/ui-engine": "link:../../../../../starup-projects/ui-engine"
+    "@zealakit/ui-engine": "^1.0.0-beta.1"
   },
   "devDependencies": {
     "happy-dom": "^21.0.4"

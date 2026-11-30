@@ -170,8 +170,8 @@ importers:
         specifier: ^24.19.0
         version: 24.19.4
       '@zealakit/ui-engine':
-        specifier: link:../../../starup-projects/ui-engine
-        version: link:../../../starup-projects/ui-engine
+        specifier: ^1.0.0-beta.1
+        version: 1.0.0-beta.1
       esbuild:
         specifier: ^0.25.0
         version: 0.25.12
@@ -326,8 +326,8 @@ importers:
         specifier: workspace:*
         version: link:../ui-core
       '@zealakit/ui-engine':
-        specifier: link:../../../../../starup-projects/ui-engine
-        version: link:../../../../../starup-projects/ui-engine
+        specifier: ^1.0.0-beta.1
+        version: 1.0.0-beta.1
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -353,8 +353,8 @@ importers:
         specifier: workspace:*
         version: link:../ui-core
       '@zealakit/ui-engine':
-        specifier: link:../../../../../starup-projects/ui-engine
-        version: link:../../../../../starup-projects/ui-engine
+        specifier: ^1.0.0-beta.1
+        version: 1.0.0-beta.1
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -377,8 +377,8 @@ importers:
         specifier: workspace:*
         version: link:../ui-core
       '@zealakit/ui-engine':
-        specifier: link:../../../../../starup-projects/ui-engine
-        version: link:../../../../../starup-projects/ui-engine
+        specifier: ^1.0.0-beta.1
+        version: 1.0.0-beta.1
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -395,8 +395,8 @@ importers:
         specifier: workspace:*
         version: link:../ui-core
       '@zealakit/ui-engine':
-        specifier: link:../../../../../starup-projects/ui-engine
-        version: link:../../../../../starup-projects/ui-engine
+        specifier: ^1.0.0-beta.1
+        version: 1.0.0-beta.1
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -410,8 +410,8 @@ importers:
         specifier: workspace:*
         version: link:../pdf
       '@zealakit/ui-engine':
-        specifier: link:../../../../../starup-projects/ui-engine
-        version: link:../../../../../starup-projects/ui-engine
+        specifier: ^1.0.0-beta.1
+        version: 1.0.0-beta.1
     devDependencies:
       happy-dom:
         specifier: ^21.0.4
@@ -1538,6 +1538,10 @@ packages:
 
   '@vue/shared@3.5.46':
     resolution: {integrity: sha512-P1WePbdzHrcIciWtmY2Im9EFhdakd3rZxYqvalOa3SfoxtF35Q8Uhmj1tKn6bWP4utcOpN8ao6BoJUItq0Uf+g==}
+
+  '@zealakit/ui-engine@1.0.0-beta.1':
+    resolution: {integrity: sha512-kKLZBNOkpk6ikjDwsSP9eBTmINU/AjDZopuz0C66jlKdjWisCcVcRfL1UCrWQWK9dJ/Jup2/FiD5MUufB4f3ag==}
+    engines: {node: '>=20'}
 
   acorn@8.19.0:
     resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
@@ -2753,6 +2757,8 @@ snapshots:
       '@vue/shared': 3.5.46
 
   '@vue/shared@3.5.46': {}
+
+  '@zealakit/ui-engine@1.0.0-beta.1': {}
 
   acorn@8.19.0: {}
 

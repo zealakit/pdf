@@ -220,6 +220,7 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
           items: { type: "string" },
           maxItems: 500,
         },
+        imageReplacements: { type: "array", maxItems: 100 },
         formValues: { type: "object", additionalProperties: true },
         metadata: { type: "object", additionalProperties: true },
         redactions: { type: "array", maxItems: 500 },
@@ -258,6 +259,11 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
         headerText: { type: "string" },
         footerText: { type: "string" },
         baseCss: { type: "string" },
+        imageRefs: {
+          type: "object",
+          additionalProperties: { type: "string", minLength: 1 },
+        },
+        archivalProfile: { type: "string", enum: ["PDF/A-2b"] },
       },
     },
   },
@@ -320,6 +326,7 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
       required: ["fileRef"],
       properties: {
         fileRef: { type: "string", minLength: 1 },
+        password: { type: "string" },
       },
     },
   },
@@ -333,8 +340,9 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
       required: ["fileRef", "pages"],
       properties: {
         fileRef: { type: "string", minLength: 1 },
-        pages: { type: "array", minLength: 1 },
+        pages: { type: "array", minLength: 1, maxItems: 50 },
         overwriteExisting: { type: "boolean" },
+        skipPagesWithExistingText: { type: "boolean" },
       },
     },
   },

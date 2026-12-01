@@ -741,10 +741,10 @@ export async function convertToPdfA(
   return withTempDoc(input, options, (doc) => doc.convertToPdfA(options));
 }
 
-export async function generatePdf(
+export async function generatePdfWithMeta(
   spec: GeneratePdfSpec,
   options?: PdfCallOptions,
-): Promise<Uint8Array> {
+): Promise<{ readonly pdfBytes: Uint8Array; readonly pageCount: number }> {
   const mapBlock = (b: GeneratePdfSpec["blocks"][number]): unknown => {
     if (b.kind === "keyValue") {
       return {
@@ -771,8 +771,11 @@ export async function generatePdf(
   const mappedBlocks = spec.blocks.map(mapBlock);
 
   return withFontLoaderRetry(spec.fonts, spec.fontLoader, (fonts) =>
-    schedulePdfOp<Uint8Array>(
-      "generate",
+    schedulePdfOp<{
+      readonly pdfBytes: Uint8Array;
+      readonly pageCount: number;
+    }>(
+      "generateWithMeta",
       {
         spec: {
           title: spec.title,
@@ -800,6 +803,14 @@ export async function generatePdf(
       options?.signal,
     ),
   );
+}
+
+export async function generatePdf(
+  spec: GeneratePdfSpec,
+  options?: PdfCallOptions,
+): Promise<Uint8Array> {
+  const res = await generatePdfWithMeta(spec, options);
+  return res.pdfBytes;
 }
 
 export function createPdfPath(): PdfPathBuilder {

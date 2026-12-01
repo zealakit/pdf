@@ -113,7 +113,14 @@ fn page_tokens(
         let mut tokens = Vec::new();
         if let Some(spans) = page.spans {
             for sp in spans {
-                for piece in sp.text.split_whitespace() {
+                let pieces: Vec<&str> = if ignore_whitespace {
+                    sp.text.split_whitespace().collect()
+                } else if sp.text.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![sp.text.as_str()]
+                };
+                for piece in pieces {
                     let trimmed = if ignore_whitespace {
                         piece.trim()
                     } else {
@@ -203,11 +210,13 @@ fn diff_token_slices(
     let m = b.len();
     // Guard DP memory for unusually huge pages by capping LCS matrix at 1200x1200
     if n > 1200 || m > 1200 {
-        let base_str: String = a.iter().map(|t| t.raw.as_str()).collect::<Vec<_>>().join(" ");
-        let rev_str: String = b.iter().map(|t| t.raw.as_str()).collect::<Vec<_>>().join(" ");
-        if base_str == rev_str {
+        let base_norm: Vec<&str> = a.iter().map(|t| t.norm.as_str()).collect();
+        let rev_norm: Vec<&str> = b.iter().map(|t| t.norm.as_str()).collect();
+        if base_norm == rev_norm {
             return (Vec::new(), false);
         }
+        let base_str: String = a.iter().map(|t| t.raw.as_str()).collect::<Vec<_>>().join(" ");
+        let rev_str: String = b.iter().map(|t| t.raw.as_str()).collect::<Vec<_>>().join(" ");
         let change = PdfDiffChange {
             kind: "modified",
             page_index_base: Some(base_idx),
@@ -371,19 +380,23 @@ pub fn diff_pdfs(
                         similarity_score: 0.0,
                         change_count: bp.len(),
                     });
-                    if changes.len() < max_changes && !bp.is_empty() {
-                        changes.push(PdfDiffChange {
-                            kind: "deleted",
-                            page_index_base: Some(p),
-                            page_index_revised: None,
-                            base_text: Some(
-                                bp.iter().map(|t| t.raw.as_str()).collect::<Vec<_>>().join(" "),
-                            ),
-                            revised_text: None,
-                            base_rects_pt: bp.iter().take(16).map(|t| t.rect.clone()).collect(),
-                            revised_rects_pt: Vec::new(),
-                            numeric_delta: None,
-                        });
+                    if !bp.is_empty() {
+                        if changes.len() < max_changes {
+                            changes.push(PdfDiffChange {
+                                kind: "deleted",
+                                page_index_base: Some(p),
+                                page_index_revised: None,
+                                base_text: Some(
+                                    bp.iter().map(|t| t.raw.as_str()).collect::<Vec<_>>().join(" "),
+                                ),
+                                revised_text: None,
+                                base_rects_pt: bp.iter().take(16).map(|t| t.rect.clone()).collect(),
+                                revised_rects_pt: Vec::new(),
+                                numeric_delta: None,
+                            });
+                        } else {
+                            truncated = true;
+                        }
                     }
                 }
                 (None, Some(rp)) => {
@@ -394,19 +407,23 @@ pub fn diff_pdfs(
                         similarity_score: 0.0,
                         change_count: rp.len(),
                     });
-                    if changes.len() < max_changes && !rp.is_empty() {
-                        changes.push(PdfDiffChange {
-                            kind: "added",
-                            page_index_base: None,
-                            page_index_revised: Some(p),
-                            base_text: None,
-                            revised_text: Some(
-                                rp.iter().map(|t| t.raw.as_str()).collect::<Vec<_>>().join(" "),
-                            ),
-                            base_rects_pt: Vec::new(),
-                            revised_rects_pt: rp.iter().take(16).map(|t| t.rect.clone()).collect(),
-                            numeric_delta: None,
-                        });
+                    if !rp.is_empty() {
+                        if changes.len() < max_changes {
+                            changes.push(PdfDiffChange {
+                                kind: "added",
+                                page_index_base: None,
+                                page_index_revised: Some(p),
+                                base_text: None,
+                                revised_text: Some(
+                                    rp.iter().map(|t| t.raw.as_str()).collect::<Vec<_>>().join(" "),
+                                ),
+                                base_rects_pt: Vec::new(),
+                                revised_rects_pt: rp.iter().take(16).map(|t| t.rect.clone()).collect(),
+                                numeric_delta: None,
+                            });
+                        } else {
+                            truncated = true;
+                        }
                     }
                 }
                 (None, None) => {}
@@ -495,19 +512,23 @@ pub fn diff_pdfs(
                         similarity_score: 0.0,
                         change_count: bp.len(),
                     });
-                    if changes.len() < max_changes && !bp.is_empty() {
-                        changes.push(PdfDiffChange {
-                            kind: "deleted",
-                            page_index_base: Some(i),
-                            page_index_revised: None,
-                            base_text: Some(
-                                bp.iter().map(|t| t.raw.as_str()).collect::<Vec<_>>().join(" "),
-                            ),
-                            revised_text: None,
-                            base_rects_pt: bp.iter().take(16).map(|t| t.rect.clone()).collect(),
-                            revised_rects_pt: Vec::new(),
-                            numeric_delta: None,
-                        });
+                    if !bp.is_empty() {
+                        if changes.len() < max_changes {
+                            changes.push(PdfDiffChange {
+                                kind: "deleted",
+                                page_index_base: Some(i),
+                                page_index_revised: None,
+                                base_text: Some(
+                                    bp.iter().map(|t| t.raw.as_str()).collect::<Vec<_>>().join(" "),
+                                ),
+                                revised_text: None,
+                                base_rects_pt: bp.iter().take(16).map(|t| t.rect.clone()).collect(),
+                                revised_rects_pt: Vec::new(),
+                                numeric_delta: None,
+                            });
+                        } else {
+                            truncated = true;
+                        }
                     }
                     i += 1;
                 }
@@ -520,19 +541,23 @@ pub fn diff_pdfs(
                         similarity_score: 0.0,
                         change_count: rp.len(),
                     });
-                    if changes.len() < max_changes && !rp.is_empty() {
-                        changes.push(PdfDiffChange {
-                            kind: "added",
-                            page_index_base: None,
-                            page_index_revised: Some(j),
-                            base_text: None,
-                            revised_text: Some(
-                                rp.iter().map(|t| t.raw.as_str()).collect::<Vec<_>>().join(" "),
-                            ),
-                            base_rects_pt: Vec::new(),
-                            revised_rects_pt: rp.iter().take(16).map(|t| t.rect.clone()).collect(),
-                            numeric_delta: None,
-                        });
+                    if !rp.is_empty() {
+                        if changes.len() < max_changes {
+                            changes.push(PdfDiffChange {
+                                kind: "added",
+                                page_index_base: None,
+                                page_index_revised: Some(j),
+                                base_text: None,
+                                revised_text: Some(
+                                    rp.iter().map(|t| t.raw.as_str()).collect::<Vec<_>>().join(" "),
+                                ),
+                                base_rects_pt: Vec::new(),
+                                revised_rects_pt: rp.iter().take(16).map(|t| t.rect.clone()).collect(),
+                                numeric_delta: None,
+                            });
+                        } else {
+                            truncated = true;
+                        }
                     }
                     j += 1;
                 }
@@ -572,13 +597,17 @@ pub fn diff_pdfs(
     if opts.compare_metadata.unwrap_or(true) {
         let bi = inspect_document(base)?;
         let ri = inspect_document(revised)?;
-        let pairs: [(&'static str, Option<String>, Option<String>); 6] = [
+        let pairs: [(&'static str, Option<String>, Option<String>); 10] = [
             ("title", bi.metadata.title, ri.metadata.title),
             ("author", bi.metadata.author, ri.metadata.author),
             ("subject", bi.metadata.subject, ri.metadata.subject),
             ("keywords", bi.metadata.keywords, ri.metadata.keywords),
             ("creator", bi.metadata.creator, ri.metadata.creator),
             ("producer", bi.metadata.producer, ri.metadata.producer),
+            ("creationDate", bi.metadata.creation_date, ri.metadata.creation_date),
+            ("modDate", bi.metadata.mod_date, ri.metadata.mod_date),
+            ("trapped", bi.metadata.trapped, ri.metadata.trapped),
+            ("language", bi.metadata.language, ri.metadata.language),
         ];
         for (key, before, after) in pairs {
             if before != after {

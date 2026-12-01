@@ -156,6 +156,238 @@ function findDerCertificates(bytes: Uint8Array): Uint8Array[] {
   return certs;
 }
 
+function findDerChildren(bytes: Uint8Array): readonly {
+  readonly tag: number;
+  readonly content: Uint8Array;
+  readonly raw: Uint8Array;
+}[] {
+  const out: {
+    readonly tag: number;
+    readonly content: Uint8Array;
+    readonly raw: Uint8Array;
+  }[] = [];
+  let pos = 0;
+  while (pos < bytes.length) {
+    const tlv = readDerTagLen(bytes, pos);
+    if (tlv === null || pos + tlv.headerLen + tlv.len > bytes.length) {
+      break;
+    }
+    const end = pos + tlv.headerLen + tlv.len;
+    out.push({
+      tag: tlv.tag,
+      content: bytes.subarray(pos + tlv.headerLen, end),
+      raw: bytes.subarray(pos, end),
+    });
+    pos = end;
+  }
+  return out;
+}
+
+function bytesContainSubarray(
+  haystack: Uint8Array,
+  needle: readonly number[],
+): boolean {
+  if (haystack.length < needle.length) {
+    return false;
+  }
+  for (let i = 0; i <= haystack.length - needle.length; i++) {
+    let matched = true;
+    for (let j = 0; j < needle.length; j++) {
+      if (haystack[i + j] !== needle[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function tryDecryptPbes2Pkcs8(
+  p12Bytes: Uint8Array,
+  password: string,
+): Promise<Uint8Array | null> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    return null;
+  }
+  // Search for id-PBES2 OID (1.2.840.113549.1.5.13): 06 09 2a 86 48 86 f7 0d 01 05 0d
+  const pbes2Oid = [
+    0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x0d,
+  ];
+  if (!bytesContainSubarray(p12Bytes, pbes2Oid)) {
+    return null;
+  }
+  for (let i = 0; i + 16 < p12Bytes.length; i++) {
+    if (p12Bytes[i] !== 0x30) {
+      continue;
+    }
+    const outer = readDerTagLen(p12Bytes, i);
+    if (outer === null || i + outer.headerLen + outer.len > p12Bytes.length) {
+      continue;
+    }
+    const encKeyInfo = p12Bytes.subarray(
+      i + outer.headerLen,
+      i + outer.headerLen + outer.len,
+    );
+    const parts = findDerChildren(encKeyInfo);
+    const algId = parts[0];
+    const cipherOctet = parts[1];
+    if (
+      !algId ||
+      algId.tag !== 0x30 ||
+      !cipherOctet ||
+      cipherOctet.tag !== 0x04
+    ) {
+      continue;
+    }
+    const algChildren = findDerChildren(algId.content);
+    const oidNode = algChildren[0];
+    const pbes2Params = algChildren[1];
+    if (
+      !oidNode ||
+      !pbes2Params ||
+      !bytesContainSubarray(oidNode.raw, pbes2Oid)
+    ) {
+      continue;
+    }
+    const paramsParts = findDerChildren(pbes2Params.content);
+    const kdfNode = paramsParts[0];
+    const encNode = paramsParts[1];
+    if (!kdfNode || !encNode) {
+      continue;
+    }
+    const kdfParts = findDerChildren(kdfNode.content);
+    const kdfParams = kdfParts[1];
+    if (!kdfParams || kdfParams.tag !== 0x30) {
+      continue;
+    }
+    const kdfFields = findDerChildren(kdfParams.content);
+    const saltNode = kdfFields[0];
+    const iterNode = kdfFields[1];
+    if (
+      !saltNode ||
+      saltNode.tag !== 0x04 ||
+      !iterNode ||
+      iterNode.tag !== 0x02
+    ) {
+      continue;
+    }
+    let iterations = 0;
+    for (const b of iterNode.content) {
+      iterations = iterations * 256 + b;
+    }
+    if (
+      !Number.isSafeInteger(iterations) ||
+      iterations < 1 ||
+      iterations > 5_000_000
+    ) {
+      continue;
+    }
+    let prfHash: "SHA-1" | "SHA-256" | "SHA-384" | "SHA-512" = "SHA-1";
+    const lastField = kdfFields[kdfFields.length - 1];
+    if (lastField && lastField.tag === 0x30) {
+      if (
+        bytesContainSubarray(
+          lastField.raw,
+          [0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x09],
+        )
+      ) {
+        prfHash = "SHA-256";
+      } else if (
+        bytesContainSubarray(
+          lastField.raw,
+          [0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x0a],
+        )
+      ) {
+        prfHash = "SHA-384";
+      } else if (
+        bytesContainSubarray(
+          lastField.raw,
+          [0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x0b],
+        )
+      ) {
+        prfHash = "SHA-512";
+      }
+    }
+    const encParts = findDerChildren(encNode.content);
+    const encOidNode = encParts[0];
+    const ivNode = encParts[1];
+    if (!encOidNode || !ivNode || ivNode.tag !== 0x04) {
+      continue;
+    }
+    let aesBits: 128 | 192 | 256 = 256;
+    if (
+      bytesContainSubarray(
+        encOidNode.raw,
+        [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x02],
+      )
+    ) {
+      aesBits = 128;
+    } else if (
+      bytesContainSubarray(
+        encOidNode.raw,
+        [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x16],
+      )
+    ) {
+      aesBits = 192;
+    } else if (
+      !bytesContainSubarray(
+        encOidNode.raw,
+        [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x2a],
+      )
+    ) {
+      continue;
+    }
+    try {
+      const pwBytes = new TextEncoder().encode(password);
+      const pwBuf = new Uint8Array(pwBytes.length);
+      pwBuf.set(pwBytes);
+      const saltBuf = new Uint8Array(saltNode.content.length);
+      saltBuf.set(saltNode.content);
+      const ivBuf = new Uint8Array(ivNode.content.length);
+      ivBuf.set(ivNode.content);
+      const ctBuf = new Uint8Array(cipherOctet.content.length);
+      ctBuf.set(cipherOctet.content);
+
+      const baseKey = await subtle.importKey(
+        "raw",
+        pwBuf.buffer,
+        "PBKDF2",
+        false,
+        ["deriveKey"],
+      );
+      const aesKey = await subtle.deriveKey(
+        { name: "PBKDF2", salt: saltBuf.buffer, iterations, hash: prfHash },
+        baseKey,
+        { name: "AES-CBC", length: aesBits },
+        false,
+        ["decrypt"],
+      );
+      const pt = new Uint8Array(
+        await subtle.decrypt(
+          { name: "AES-CBC", iv: ivBuf.buffer },
+          aesKey,
+          ctBuf.buffer,
+        ),
+      );
+      if (pt[0] === 0x30) {
+        return pt;
+      }
+    } catch {
+      throw new PdfError(
+        "PDF4013_SIGNER_FAILED",
+        "runtime",
+        "Failed to decrypt PKCS#12 PBES2 private key (invalid password or corrupted bag).",
+        true,
+      );
+    }
+  }
+  return null;
+}
+
 function findUnencryptedPkcs8Key(bytes: Uint8Array): Uint8Array | null {
   for (const candidate of extractDerOctetStrings(bytes, 48)) {
     const outer = readDerTagLen(candidate, 0);
@@ -231,13 +463,22 @@ export async function createPkcs12Signer(
     );
   }
 
-  const pkcs8 =
+  let pkcs8: Uint8Array | null =
     options.privateKeyPkcs8Der ?? findUnencryptedPkcs8Key(options.pfxBytes);
+  if (pkcs8 === null && options.password !== undefined) {
+    pkcs8 = await tryDecryptPbes2Pkcs8(options.pfxBytes, options.password);
+  }
   if (pkcs8 === null) {
+    const usesLegacyPbe = bytesContainSubarray(
+      options.pfxBytes,
+      [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x0c, 0x01],
+    );
     throw new PdfError(
       "PDF4013_SIGNER_FAILED",
       "runtime",
-      "Unable to extract unencrypted PKCS#8 private key from PKCS#12 container; provide privateKeyPkcs8Der or use an unencrypted shrouded key.",
+      usesLegacyPbe
+        ? "PKCS#12 container uses an unsupported legacy RC2/3DES PBE cipher; re-export with PBES2 AES-256 or pass privateKeyPkcs8Der."
+        : "Unable to extract PKCS#8 private key from PKCS#12 container; provide password (for PBES2) or privateKeyPkcs8Der.",
       true,
     );
   }

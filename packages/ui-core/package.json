@@ -22,11 +22,6 @@
       "types": "./dist/controllers/viewer-controller.d.ts",
       "import": "./dist/controllers/viewer-controller.js",
       "default": "./dist/controllers/viewer-controller.js"
-    },
-    "./extensions": {
-      "types": "./dist/controllers/editor-extensions.d.ts",
-      "import": "./dist/controllers/editor-extensions.js",
-      "default": "./dist/controllers/editor-extensions.js"
     }
   },
   "dependencies": {

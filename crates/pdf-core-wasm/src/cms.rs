@@ -237,20 +237,72 @@ fn digest_alg_oid(alg: &str) -> Vec<u8> {
     }
 }
 
-fn sig_alg_oid(sig_alg: &str, hash_alg: &str) -> Vec<u8> {
+fn sig_alg_identifier(sig_alg: &str, hash_alg: &str) -> Vec<u8> {
     match sig_alg {
-        "ECDSA" => match hash_alg {
-            "SHA-384" => der_oid(&[1, 2, 840, 10045, 4, 3, 3]),
-            "SHA-512" => der_oid(&[1, 2, 840, 10045, 4, 3, 4]),
-            _ => der_oid(&[1, 2, 840, 10045, 4, 3, 2]),
-        },
-        "RSA-PSS" => der_oid(&[1, 2, 840, 113549, 1, 1, 10]),
-        _ => match hash_alg {
-            "SHA-384" => der_oid(&[1, 2, 840, 113549, 1, 1, 12]),
-            "SHA-512" => der_oid(&[1, 2, 840, 113549, 1, 1, 13]),
-            _ => der_oid(&[1, 2, 840, 113549, 1, 1, 11]),
-        },
+        "ECDSA" => {
+            let oid = match hash_alg {
+                "SHA-384" => der_oid(&[1, 2, 840, 10045, 4, 3, 3]),
+                "SHA-512" => der_oid(&[1, 2, 840, 10045, 4, 3, 4]),
+                _ => der_oid(&[1, 2, 840, 10045, 4, 3, 2]),
+            };
+            der_seq(&[oid])
+        }
+        "RSA-PSS" => {
+            let h_oid = digest_alg_oid(hash_alg);
+            let h_alg = der_seq(&[h_oid, der_null()]);
+            let mgf_alg = der_seq(&[der_oid(&[1, 2, 840, 113549, 1, 1, 8]), h_alg.clone()]);
+            let salt_len = match hash_alg {
+                "SHA-512" => 64u64,
+                "SHA-384" => 48u64,
+                _ => 32u64,
+            };
+            let params = der_seq(&[
+                der_tlv(0xA0, &h_alg),
+                der_tlv(0xA1, &mgf_alg),
+                der_tlv(0xA2, &der_int_u64(salt_len)),
+            ]);
+            der_seq(&[der_oid(&[1, 2, 840, 113549, 1, 1, 10]), params])
+        }
+        _ => {
+            let oid = match hash_alg {
+                "SHA-384" => der_oid(&[1, 2, 840, 113549, 1, 1, 12]),
+                "SHA-512" => der_oid(&[1, 2, 840, 113549, 1, 1, 13]),
+                _ => der_oid(&[1, 2, 840, 113549, 1, 1, 11]),
+            };
+            der_seq(&[oid, der_null()])
+        }
     }
+}
+
+fn format_asn1_time_iso(node: &DerNode<'_>) -> String {
+    let raw = String::from_utf8_lossy(node.content);
+    let b = raw.as_bytes();
+    if node.tag == 0x17 && b.len() >= 12 {
+        // UTCTime: YYMMDDHHMMSSZ
+        let yy: u16 = raw[0..2].parse().unwrap_or(0);
+        let year = if yy < 50 { 2000 + yy } else { 1900 + yy };
+        return format!(
+            "{year:04}-{}-{}T{}:{}:{}Z",
+            &raw[2..4],
+            &raw[4..6],
+            &raw[6..8],
+            &raw[8..10],
+            &raw[10..12]
+        );
+    }
+    if node.tag == 0x18 && b.len() >= 14 {
+        // GeneralizedTime: YYYYMMDDHHMMSSZ
+        return format!(
+            "{}-{}-{}T{}:{}:{}Z",
+            &raw[0..4],
+            &raw[4..6],
+            &raw[6..8],
+            &raw[8..10],
+            &raw[10..12],
+            &raw[12..14]
+        );
+    }
+    raw.to_string()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -295,10 +347,10 @@ fn parse_x509_cert_der(cert_der: &[u8]) -> Result<ParsedX509Info, PdfWasmError> 
 
     let (valid_from_iso, valid_to_iso) = if let Some(val) = validity_node {
         let times = der_children(val.content);
-        let fmt_time = |n: &DerNode<'_>| -> String {
-            String::from_utf8_lossy(n.content).to_string()
-        };
-        (times.first().map(fmt_time), times.get(1).map(fmt_time))
+        (
+            times.first().map(format_asn1_time_iso),
+            times.get(1).map(format_asn1_time_iso),
+        )
     } else {
         (None, None)
     };
@@ -332,6 +384,7 @@ pub struct PrepareSignOpts {
     pub placeholder_bytes: Option<usize>,
     pub visible_page_index: Option<usize>,
     pub visible_rect_pt: Option<PdfRectPt>,
+    pub visible_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -461,6 +514,62 @@ pub fn prepare_pades_sign(
     widget_dict.insert("P".to_string(), PdfObject::Ref(target_page.obj_id.0, target_page.obj_id.1));
     widget_dict.insert("Rect".to_string(), PdfObject::Array(rect));
     widget_dict.insert("F".to_string(), PdfObject::Int(132));
+    if let Some(ref vr) = opts.visible_rect_pt {
+        if vr.width > 0.0 && vr.height > 0.0 {
+            max_id += 1;
+            let ap_id: PdfObjId = (max_id, 0);
+            let label = opts
+                .visible_label
+                .as_deref()
+                .or(opts.reason.as_deref())
+                .unwrap_or("Digitally Signed")
+                .replace('\\', "\\\\")
+                .replace('(', "\\(")
+                .replace(')', "\\)");
+            let ap_stream_bytes = format!(
+                "q 0.96 0.98 1.0 rg 0 0 {:.2} {:.2} re f 0.15 0.35 0.65 RG 1 w 0.5 0.5 {:.2} {:.2} re S BT /F1 9 Tf 0.1 0.1 0.1 rg 6 {:.2} Td ({}) Tj ET Q",
+                vr.width,
+                vr.height,
+                (vr.width - 1.0).max(1.0),
+                (vr.height - 1.0).max(1.0),
+                (vr.height * 0.45).max(4.0),
+                label
+            )
+            .into_bytes();
+            let mut font_res = BTreeMap::new();
+            let mut f1 = BTreeMap::new();
+            f1.insert("Type".to_string(), PdfObject::Name("Font".to_string()));
+            f1.insert("Subtype".to_string(), PdfObject::Name("Type1".to_string()));
+            f1.insert("BaseFont".to_string(), PdfObject::Name("Helvetica".to_string()));
+            font_res.insert("F1".to_string(), PdfObject::Dict(f1));
+            let mut resources = BTreeMap::new();
+            resources.insert("Font".to_string(), PdfObject::Dict(font_res));
+            let mut ap_dict = BTreeMap::new();
+            ap_dict.insert("Type".to_string(), PdfObject::Name("XObject".to_string()));
+            ap_dict.insert("Subtype".to_string(), PdfObject::Name("Form".to_string()));
+            ap_dict.insert(
+                "BBox".to_string(),
+                PdfObject::Array(vec![
+                    PdfObject::Int(0),
+                    PdfObject::Int(0),
+                    PdfObject::Real(vr.width),
+                    PdfObject::Real(vr.height),
+                ]),
+            );
+            ap_dict.insert("Resources".to_string(), PdfObject::Dict(resources));
+            ap_dict.insert("Length".to_string(), PdfObject::Int(ap_stream_bytes.len() as i64));
+            modified.insert(
+                ap_id,
+                PdfObject::Stream {
+                    dict: ap_dict,
+                    data: ap_stream_bytes,
+                },
+            );
+            let mut ap_wrap = BTreeMap::new();
+            ap_wrap.insert("N".to_string(), PdfObject::Ref(ap_id.0, ap_id.1));
+            widget_dict.insert("AP".to_string(), PdfObject::Dict(ap_wrap));
+        }
+    }
     modified.insert(widget_id, PdfObject::Dict(widget_dict));
 
     // Update target page /Annots
@@ -586,7 +695,7 @@ pub fn finalize_pades_sign(
     let signed_attrs_implicit = der_tlv(0xA0, attrs_node.content);
 
     let digest_alg_id = der_seq(&[digest_alg_oid(hash_alg), der_null()]);
-    let sig_alg_id = der_seq(&[sig_alg_oid(sig_alg, hash_alg), der_null()]);
+    let sig_alg_id = sig_alg_identifier(sig_alg, hash_alg);
     let issuer_and_serial = der_seq(&[issuer_der, serial_der]);
 
     let mut signer_info_items = vec![
@@ -663,7 +772,31 @@ pub struct ExtractedSignatureForVerify {
     pub signed_attrs_set_der_hex: String,
     pub signature_bytes_hex: String,
     pub signer: Option<ParsedX509Info>,
+    pub certificate_chain_der_hex: Vec<String>,
+    pub dss_crls_der_hex: Vec<String>,
     pub reason: Option<String>,
+}
+
+fn extract_tst_gen_time_iso(ts_content_info_der: &[u8]) -> Option<String> {
+    let ci = der_read(ts_content_info_der)?;
+    let ci_parts = der_children(ci.content);
+    let sd = der_read(ci_parts.get(1)?.content)?;
+    let sd_parts = der_children(sd.content);
+    // encapContentInfo is at index 2: SEQUENCE { oid, [0] EXPLICIT OCTET STRING }
+    let eci = sd_parts.get(2)?;
+    let eci_parts = der_children(eci.content);
+    let e_content_wrap = eci_parts.get(1)?;
+    let oct = der_read(e_content_wrap.content)?;
+    if oct.tag != 0x04 {
+        return None;
+    }
+    let tst_info = der_read(oct.content)?;
+    for field in der_children(tst_info.content) {
+        if field.tag == 0x18 {
+            return Some(format_asn1_time_iso(&field));
+        }
+    }
+    None
 }
 
 pub fn extract_signatures_for_verify(
@@ -671,13 +804,24 @@ pub fn extract_signatures_for_verify(
 ) -> Vec<ExtractedSignatureForVerify> {
     let mut out = Vec::new();
     let total_len = ctx.raw_bytes.len();
-    let has_dss = ctx
+    let dss_dict = ctx
         .document
         .trailer
         .get("Root")
         .and_then(|o| ctx.document.resolve_dict(o))
         .and_then(|r| r.get("DSS"))
-        .is_some();
+        .and_then(|o| ctx.document.resolve_dict(o));
+    let has_dss = dss_dict.is_some();
+    let mut dss_crls_der_hex: Vec<String> = Vec::new();
+    if let Some(dss) = dss_dict {
+        if let Some(PdfObject::Array(crl_refs)) = dss.get("CRLs") {
+            for r in crl_refs {
+                if let PdfObject::Stream { data, .. } = ctx.document.resolve(r) {
+                    dss_crls_der_hex.push(hex_encode(data));
+                }
+            }
+        }
+    }
     let has_doc_ts = ctx.document.objects.values().any(|o| {
         if let PdfObject::Dict(d) = o {
             let is_dts = d.get("Type").and_then(PdfObject::as_name) == Some("DocTimeStamp")
@@ -773,11 +917,14 @@ pub fn extract_signatures_for_verify(
 
         let mut digest_valid = false;
         let mut has_timestamp = false;
+        let mut signed_at_iso: Option<String> = None;
         let mut hash_alg = "SHA-256".to_string();
         let mut sig_alg = "RSASSA-PKCS1-v1_5".to_string();
         let mut signed_attrs_hex = String::new();
         let mut sig_hex = String::new();
         let mut signer_info: Option<ParsedX509Info> = None;
+        let mut parsed_certs: Vec<(Vec<u8>, ParsedX509Info)> = Vec::new();
+        let mut cert_chain_hex: Vec<String> = Vec::new();
         let mut parse_reason: Option<String> = None;
 
         if let Some(ci) = der_read(&contents_bytes) {
@@ -785,13 +932,12 @@ pub fn extract_signatures_for_verify(
             if let Some(sd_wrap) = ci_parts.get(1) {
                 if let Some(sd) = der_read(sd_wrap.content) {
                     let sd_parts = der_children(sd.content);
-                    // Certificates [0] EXPLICIT at index 3 (if present)
                     for part in &sd_parts {
                         if part.tag == 0xA0 {
-                            let certs = der_children(part.content);
-                            if let Some(first_c) = certs.first() {
-                                if let Ok(parsed) = parse_x509_cert_der(first_c.raw) {
-                                    signer_info = Some(parsed);
+                            for c in der_children(part.content) {
+                                cert_chain_hex.push(hex_encode(c.raw));
+                                if let Ok(parsed) = parse_x509_cert_der(c.raw) {
+                                    parsed_certs.push((c.raw.to_vec(), parsed));
                                 }
                             }
                         } else if part.tag == 0x31 {
@@ -799,6 +945,33 @@ pub fn extract_signatures_for_verify(
                             if let Some(si_node) = sis.first() {
                                 if si_node.tag == 0x30 {
                                     let si_fields = der_children(si_node.content);
+                                    if let Some(sid_node) = si_fields.get(1) {
+                                        if sid_node.tag == 0x30 {
+                                            let sid_parts = der_children(sid_node.content);
+                                            if let (Some(iss), Some(ser)) = (sid_parts.first(), sid_parts.get(1)) {
+                                                let iss_h = hex_encode(iss.raw);
+                                                let ser_h = hex_encode(ser.raw);
+                                                if let Some((_, matched)) = parsed_certs.iter().find(|(_, p)| {
+                                                    p.issuer_der_hex == iss_h && p.serial_der_hex == ser_h
+                                                }) {
+                                                    signer_info = Some(matched.clone());
+                                                }
+                                            }
+                                        } else if sid_node.tag == 0xA0 || sid_node.tag == 0x80 {
+                                            for (raw_cert, parsed) in &parsed_certs {
+                                                if raw_cert
+                                                    .windows(sid_node.content.len())
+                                                    .any(|w| w == sid_node.content)
+                                                {
+                                                    signer_info = Some(parsed.clone());
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if signer_info.is_none() {
+                                        signer_info = parsed_certs.first().map(|(_, p)| p.clone());
+                                    }
                                     if let Some(d_alg) = si_fields.get(2) {
                                         if let Some(oid_n) = der_children(d_alg.content).first() {
                                             let oid = format_oid_bytes(oid_n.content);
@@ -862,6 +1035,13 @@ pub fn extract_signatures_for_verify(
                                                         == "1.2.840.113549.1.9.16.2.14"
                                                 }) {
                                                     has_timestamp = true;
+                                                    if let Some(set_n) = af.get(1) {
+                                                        if let Some(ts_tok) = der_children(set_n.content).first() {
+                                                            if let Some(iso) = extract_tst_gen_time_iso(ts_tok.raw) {
+                                                                signed_at_iso = Some(iso);
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -886,12 +1066,14 @@ pub fn extract_signatures_for_verify(
             has_timestamp_token: has_timestamp,
             has_validation_data: has_dss,
             has_document_timestamp: has_doc_ts,
-            signed_at_iso: None,
+            signed_at_iso,
             hash_algorithm: hash_alg,
             signature_algorithm: sig_alg,
             signed_attrs_set_der_hex: signed_attrs_hex,
             signature_bytes_hex: sig_hex,
             signer: signer_info,
+            certificate_chain_der_hex: cert_chain_hex,
+            dss_crls_der_hex: dss_crls_der_hex.clone(),
             reason: parse_reason,
         });
     }

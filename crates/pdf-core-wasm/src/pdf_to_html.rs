@@ -270,7 +270,11 @@ pub fn export_pdf_to_html(
                 let mut text_html = escape_html(&r.text);
                 if let Some(ref href) = r.link_href {
                     if is_safe_export_url(href) {
-                        text_html = format!("<a href=\"{}\">{}</a>", escape_html(href), text_html);
+                        text_html = format!(
+                            "<a href=\"{}\" rel=\"noopener noreferrer\">{}</a>",
+                            escape_html(href),
+                            text_html
+                        );
                     }
                 }
                 let _ = write!(

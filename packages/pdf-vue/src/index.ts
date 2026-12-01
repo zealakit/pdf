@@ -12,7 +12,6 @@ import {
   type VNode,
 } from "vue";
 import { PdfError } from "@zealakit/pdf";
-import { createPdfEditorExtensions } from "@zealakit/pdf-ui-core/extensions";
 import {
   createPdfViewerController,
   type PdfViewerController,
@@ -168,32 +167,6 @@ export const PdfToolbar = defineComponent({
         props.asChild,
         "div",
         { ...attrs, "data-slot": "pdf-toolbar", role: "toolbar" },
-        slots.default,
-      );
-  },
-});
-
-export const PdfRedactionTool = defineComponent({
-  name: "PdfRedactionTool",
-  props: { asChild: { type: Boolean, default: false } },
-  setup(props, { slots, attrs }) {
-    const ext = createPdfEditorExtensions();
-    const active = ref(ext.store.getSnapshot().activeTool === "redact");
-    const unsub = ext.store.subscribe(() => {
-      active.value = ext.store.getSnapshot().activeTool === "redact";
-    });
-    onBeforeUnmount(unsub);
-    return () =>
-      renderAsChild(
-        props.asChild,
-        "button",
-        {
-          ...attrs,
-          "data-slot": "pdf-redaction-tool",
-          "data-state": active.value ? "active" : "idle",
-          "aria-pressed": active.value,
-          onClick: () => ext.setTool(active.value ? "select" : "redact"),
-        },
         slots.default,
       );
   },

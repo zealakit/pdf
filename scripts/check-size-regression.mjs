@@ -13,7 +13,10 @@ const measured = {};
 const failures = [];
 for (const [relPath, ceiling] of Object.entries(baseline.ceilingsGzBytes)) {
   const full = path.join(root, relPath);
-  if (!existsSync(full)) continue;
+  if (!existsSync(full)) {
+    failures.push(`${relPath}: missing built asset`);
+    continue;
+  }
   const gzBytes = gzipSync(readFileSync(full), { level: 9 }).byteLength;
   measured[relPath] = gzBytes;
   if (gzBytes > ceiling) {

@@ -5,6 +5,63 @@ export type VirtualWindowRange = {
   readonly offsets: readonly number[];
 };
 
+export class FenwickTree {
+  private readonly tree: Float64Array;
+  readonly length: number;
+
+  constructor(sizeOrValues: number | readonly number[]) {
+    if (typeof sizeOrValues === "number") {
+      this.length = Math.max(0, sizeOrValues);
+      this.tree = new Float64Array(this.length + 1);
+    } else {
+      this.length = sizeOrValues.length;
+      this.tree = new Float64Array(this.length + 1);
+      for (let i = 0; i < this.length; i += 1) {
+        this.add(i, sizeOrValues[i] ?? 0);
+      }
+    }
+  }
+
+  add(index: number, delta: number): void {
+    if (index < 0 || index >= this.length) return;
+    let i = index + 1;
+    while (i <= this.length) {
+      this.tree[i] = (this.tree[i] ?? 0) + delta;
+      i += i & -i;
+    }
+  }
+
+  prefixSum(indexInclusive: number): number {
+    if (indexInclusive < 0 || this.length === 0) return 0;
+    const clamped = Math.min(this.length - 1, indexInclusive);
+    let sum = 0;
+    let i = clamped + 1;
+    while (i > 0) {
+      sum += this.tree[i] ?? 0;
+      i -= i & -i;
+    }
+    return sum;
+  }
+
+  lowerBound(target: number): number {
+    if (this.length === 0 || target <= 0) return 0;
+    let idx = 0;
+    let bit = 1;
+    while (bit <= this.length) bit <<= 1;
+    bit >>= 1;
+    let acc = 0;
+    while (bit > 0) {
+      const next = idx + bit;
+      if (next <= this.length && acc + (this.tree[next] ?? 0) < target) {
+        acc += this.tree[next] ?? 0;
+        idx = next;
+      }
+      bit >>= 1;
+    }
+    return Math.min(this.length - 1, idx);
+  }
+}
+
 export function computeVirtualWindow(
   pageHeights: readonly number[],
   scrollTop: number,
@@ -16,26 +73,22 @@ export function computeVirtualWindow(
   if (count === 0) {
     return { startIndex: 0, endIndex: -1, totalHeight: 0, offsets: [] };
   }
-  const offsets: number[] = [];
+  const slots = Array.from({ length: count }, () => 0);
+  const offsets: number[] = Array.from({ length: count }, () => 0);
   let y = 0;
   for (let i = 0; i < count; i += 1) {
-    offsets.push(y);
-    y += Math.max(1, pageHeights[i] ?? 800) + (i < count - 1 ? gapPx : 0);
+    offsets[i] = y;
+    const step =
+      Math.max(1, pageHeights[i] ?? 800) + (i < count - 1 ? gapPx : 0);
+    slots[i] = step;
+    y += step;
   }
+  const tree = new FenwickTree(slots);
   const totalHeight = y;
   const viewBottom = scrollTop + Math.max(1, viewportHeight);
 
-  let first = 0;
-  while (
-    first < count - 1 &&
-    (offsets[first] ?? 0) + (pageHeights[first] ?? 800) < scrollTop
-  ) {
-    first += 1;
-  }
-  let last = first;
-  while (last < count - 1 && (offsets[last] ?? 0) < viewBottom) {
-    last += 1;
-  }
+  const first = tree.lowerBound(Math.max(0, scrollTop));
+  const last = Math.max(first, tree.lowerBound(viewBottom));
 
   return {
     startIndex: Math.max(0, first - overscan),
@@ -47,34 +100,63 @@ export function computeVirtualWindow(
 
 export class LruPageCache<T> {
   private readonly capacity: number;
-  private readonly map = new Map<string, T>();
+  private readonly maxBytes: number | undefined;
+  private readonly getSize: ((value: T) => number) | undefined;
+  private readonly map = new Map<
+    string,
+    { readonly value: T; readonly bytes: number }
+  >();
   private readonly onEvict: ((value: T, key: string) => void) | undefined;
+  private currentBytes = 0;
 
-  constructor(capacity = 16, onEvict?: (value: T, key: string) => void) {
+  constructor(
+    capacity = 16,
+    onEvict?: (value: T, key: string) => void,
+    maxBytes?: number,
+    getSize?: (value: T) => number,
+  ) {
     this.capacity = Math.max(1, capacity);
     this.onEvict = onEvict;
+    this.maxBytes = maxBytes;
+    this.getSize = getSize;
+  }
+
+  get totalBytes(): number {
+    return this.currentBytes;
   }
 
   get(key: string): T | undefined {
-    const val = this.map.get(key);
-    if (val === undefined) return undefined;
+    const entry = this.map.get(key);
+    if (entry === undefined) return undefined;
     this.map.delete(key);
-    this.map.set(key, val);
-    return val;
+    this.map.set(key, entry);
+    return entry.value;
   }
 
   set(key: string, value: T): void {
-    if (this.map.has(key)) {
+    const existing = this.map.get(key);
+    if (existing !== undefined) {
+      this.currentBytes -= existing.bytes;
       this.map.delete(key);
-    } else if (this.map.size >= this.capacity) {
+    }
+    const bytes = this.getSize ? Math.max(0, this.getSize(value)) : 0;
+    while (
+      this.map.size > 0 &&
+      (this.map.size >= this.capacity ||
+        (this.maxBytes !== undefined &&
+          this.currentBytes + bytes > this.maxBytes))
+    ) {
       const oldest = this.map.keys().next().value;
-      if (oldest !== undefined) {
-        const evicted = this.map.get(oldest);
-        this.map.delete(oldest);
-        if (evicted !== undefined) this.onEvict?.(evicted, oldest);
+      if (oldest === undefined) break;
+      const evicted = this.map.get(oldest);
+      this.map.delete(oldest);
+      if (evicted !== undefined) {
+        this.currentBytes -= evicted.bytes;
+        this.onEvict?.(evicted.value, oldest);
       }
     }
-    this.map.set(key, value);
+    this.map.set(key, { value, bytes });
+    this.currentBytes += bytes;
   }
 
   has(key: string): boolean {
@@ -87,8 +169,9 @@ export class LruPageCache<T> {
 
   clear(): void {
     if (this.onEvict) {
-      for (const [k, v] of this.map) this.onEvict(v, k);
+      for (const [k, entry] of this.map) this.onEvict(entry.value, k);
     }
     this.map.clear();
+    this.currentBytes = 0;
   }
 }

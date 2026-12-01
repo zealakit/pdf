@@ -13,7 +13,7 @@ import { PdfError } from "@zealakit/pdf";
 export type SlotProps = Record<string, unknown> & {
   readonly asChild?: boolean | undefined;
   readonly defaultTag: "div" | "button" | "nav" | "aside";
-  readonly onNode?: ((value: never) => void) | undefined;
+  readonly onNode?: ((value: HTMLElement | null) => void) | undefined;
   readonly slotRole?: string | undefined;
   readonly children?: ReactNode | undefined;
 };
@@ -45,7 +45,7 @@ export function Slot({
       ...baseProps,
       ...childProps,
       ref: (node: unknown) => {
-        onNode?.(node as never);
+        onNode?.(node instanceof HTMLElement ? node : null);
         const cr = childProps["ref"] as Ref<unknown> | undefined;
         if (typeof cr === "function") {
           cr(node);
@@ -58,7 +58,16 @@ export function Slot({
   }
   const Tag = defaultTag;
   return (
-    <Tag {...baseProps} ref={onNode as Ref<never>}>
+    <Tag
+      {...baseProps}
+      ref={
+        onNode
+          ? (node: HTMLElement | null) => {
+              onNode(node);
+            }
+          : undefined
+      }
+    >
       {children}
     </Tag>
   );

@@ -37,6 +37,31 @@
       "import": "./dist/outline.js",
       "default": "./dist/outline.js"
     },
+    "./thumbnails": {
+      "types": "./dist/thumbnails.d.ts",
+      "import": "./dist/thumbnails.js",
+      "default": "./dist/thumbnails.js"
+    },
+    "./search": {
+      "types": "./dist/search.d.ts",
+      "import": "./dist/search.js",
+      "default": "./dist/search.js"
+    },
+    "./forms": {
+      "types": "./dist/forms.d.ts",
+      "import": "./dist/forms.js",
+      "default": "./dist/forms.js"
+    },
+    "./annotate": {
+      "types": "./dist/annotate.d.ts",
+      "import": "./dist/annotate.js",
+      "default": "./dist/annotate.js"
+    },
+    "./sign": {
+      "types": "./dist/sign.d.ts",
+      "import": "./dist/sign.js",
+      "default": "./dist/sign.js"
+    },
     "./diff": {
       "types": "./dist/diff.d.ts",
       "import": "./dist/diff.js",

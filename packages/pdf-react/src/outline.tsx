@@ -10,26 +10,29 @@ import type { PdfOutlineNode } from "@zealakit/pdf";
 import { Slot } from "./as-child.js";
 import { usePdfContext } from "./context.js";
 
-export type PdfOutlineProps = HTMLAttributes<HTMLElement> & {
-  readonly asChild?: boolean | undefined;
-  readonly renderItem?:
-    | ((node: PdfOutlineNode, navigate: () => void) => ReactNode)
-    | undefined;
-  readonly children?: ReactNode | undefined;
+export type PdfOutlineRenderContext = {
+  readonly nodes: readonly PdfOutlineNode[];
+  readonly navigateTo: (pageIndex: number) => void;
 };
 
-export function PdfOutline({
-  asChild,
-  renderItem,
-  children,
-  ...rest
-}: PdfOutlineProps) {
+export type PdfOutlineProps = Omit<HTMLAttributes<HTMLElement>, "children"> & {
+  readonly asChild?: boolean | undefined;
+  readonly children?:
+    | ReactNode
+    | ((ctx: PdfOutlineRenderContext) => ReactNode)
+    | undefined;
+};
+
+export function PdfOutline({ asChild, children, ...rest }: PdfOutlineProps) {
   const { controller } = usePdfContext();
   const state = useSyncExternalStore(
     controller.store.subscribe,
     controller.store.getSnapshot,
     controller.store.getSnapshot,
   );
+  const navigateTo = (pageIndex: number) => {
+    controller.goToPage(pageIndex);
+  };
 
   return (
     <Slot
@@ -39,20 +42,18 @@ export function PdfOutline({
       data-slot="pdf-outline"
       aria-label="Document outline"
     >
-      {children ??
-        state.outline.map((node) =>
-          renderItem ? (
-            renderItem(node, () => controller.goToPage(node.pageIndex ?? 0))
-          ) : (
+      {typeof children === "function"
+        ? children({ nodes: state.outline, navigateTo })
+        : (children ??
+          state.outline.map((node) => (
             <button
               key={`${node.title}-${node.pageIndex ?? 0}`}
               type="button"
-              onClick={() => controller.goToPage(node.pageIndex ?? 0)}
+              onClick={() => navigateTo(node.pageIndex ?? 0)}
             >
               {node.title}
             </button>
-          ),
-        )}
+          )))}
     </Slot>
   );
 }

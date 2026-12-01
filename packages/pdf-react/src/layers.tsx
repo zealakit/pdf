@@ -1,7 +1,9 @@
 "use client";
 
-import type { HTMLAttributes, ReactNode } from "react";
+import { useEffect, useRef, type HTMLAttributes, type ReactNode } from "react";
 import type { PdfLayerInfo } from "@zealakit/pdf";
+import { announce } from "@zealakit/ui-engine";
+import { createRovingFocus } from "@zealakit/ui-engine/keyboard";
 
 import { Slot } from "./as-child.js";
 
@@ -24,11 +26,31 @@ export function PdfLayerList({
   ...rest
 }: PdfLayerListProps) {
   const hiddenSet = new Set(hiddenLayerIds ?? []);
+  const listRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const container = listRef.current;
+    if (container === null) return;
+    const roving = createRovingFocus({
+      container,
+      orientation: "vertical",
+      items: () =>
+        Array.from(
+          container.querySelectorAll<HTMLElement>(
+            '[data-slot="pdf-layer-item"]',
+          ),
+        ),
+    });
+    return () => roving.destroy();
+  }, [layers.length]);
 
   return (
     <Slot
       {...rest}
       asChild={asChild}
+      onNode={(node) => {
+        listRef.current = node instanceof HTMLElement ? node : null;
+      }}
       defaultTag="div"
       data-slot="pdf-layer-list"
       data-layer-count={layers.length}
@@ -42,10 +64,16 @@ export function PdfLayerList({
               type="button"
               data-slot="pdf-layer-item"
               data-layer-id={layer.id}
-              data-layer-visible={String(visible)}
+              data-visible={String(visible)}
               aria-pressed={visible}
               disabled={layer.locked}
-              onClick={() => onToggleLayer?.(layer.id, !visible)}
+              onClick={() => {
+                const next = !visible;
+                announce(`${layer.name} ${next ? "shown" : "hidden"}`, {
+                  politeness: "polite",
+                });
+                onToggleLayer?.(layer.id, next);
+              }}
             >
               {layer.name}
             </button>

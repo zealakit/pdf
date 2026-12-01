@@ -40,7 +40,7 @@ export const PdfLayerList = defineComponent({
                   type: "button",
                   "data-slot": "pdf-layer-item",
                   "data-layer-id": layer.id,
-                  "data-layer-visible": String(visible),
+                  "data-visible": String(visible),
                   "aria-pressed": visible,
                   disabled: layer.locked,
                   onClick: () => props.onToggleLayer?.(layer.id, !visible),

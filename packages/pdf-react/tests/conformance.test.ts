@@ -8,15 +8,16 @@ import {
   runPdfConformanceSuite,
   type PdfAdapterDriver,
 } from "@zealakit/pdf-conformance";
-import { createPdfEditorExtensions } from "@zealakit/pdf-ui-core/extensions";
 
 import { PdfPage, PdfRoot, PdfToolbar, PdfViewport } from "../dist/index.js";
 import { PdfOutline } from "../dist/outline.js";
 import { PdfThumbnails } from "../dist/thumbnails.js";
-import { PdfSearch } from "../dist/search.js";
-import { PdfFormOverlay } from "../dist/forms.js";
-import { PdfAnnotationLayer, PdfRedactionTool } from "../dist/annotate.js";
-import { PdfSignaturePad } from "../dist/sign.js";
+import { PdfSearchBar } from "../dist/search.js";
+import { PdfFormLayer } from "../dist/forms.js";
+import { PdfAnnotationLayer } from "../dist/annotate.js";
+import { PdfSignatureLayer } from "../dist/sign.js";
+import { PdfDiffOverlay } from "../dist/diff.js";
+import { PdfLayerList } from "../dist/layers.js";
 
 const reactDriver: PdfAdapterDriver = {
   name: "react",
@@ -50,57 +51,83 @@ const reactDriver: PdfAdapterDriver = {
   },
 };
 
-describe("@zealakit/pdf-react conformance and 7 subpaths", () => {
+describe("@zealakit/pdf-react conformance and 9 subpaths", () => {
   test("passes shared pdf conformance suite", async () => {
     await runPdfConformanceSuite(reactDriver);
   });
 
-  test("exports all 7 subpath modules", () => {
+  test("exports all 9 view-only subpath modules", () => {
     assert.equal(typeof PdfOutline, "function");
     assert.equal(typeof PdfThumbnails, "function");
-    assert.equal(typeof PdfSearch, "function");
-    assert.equal(typeof PdfFormOverlay, "function");
+    assert.equal(typeof PdfSearchBar, "function");
+    assert.equal(typeof PdfFormLayer, "function");
     assert.equal(typeof PdfAnnotationLayer, "function");
-    assert.equal(typeof PdfRedactionTool, "function");
-    assert.equal(typeof PdfSignaturePad, "function");
+    assert.equal(typeof PdfSignatureLayer, "function");
+    assert.equal(typeof PdfDiffOverlay, "function");
+    assert.equal(typeof PdfLayerList, "function");
   });
 
-  test("PdfRedactionTool toggles active state and editor extensions hydrate/delete/undo", () => {
-    const ext = createPdfEditorExtensions();
-    ext.hydrateAnnotations([
-      {
-        id: "ann-1",
-        pageUid: "page-0",
-        pageIndex: 0,
-        kind: "note",
-        pointPt: { x: 10, y: 20 },
-        content: "Review note",
-        color: "#22c55e",
-      },
-    ]);
-    assert.equal(ext.store.getSnapshot().annotations.length, 1);
-    ext.deleteAnnotation("ann-1");
-    assert.equal(ext.store.getSnapshot().annotations.length, 0);
-    ext.undo();
-    assert.equal(ext.store.getSnapshot().annotations.length, 1);
-
+  test("[PDF-UI-12] view-only annotation/form/signature layers and diff/layers use affine + data-visible", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
     flushSync(() => {
       root.render(
-        createElement(PdfRedactionTool, { extensions: ext }, "Redact"),
+        createElement(
+          "div",
+          null,
+          createElement(PdfAnnotationLayer, { existingAnnotations: [] }),
+          createElement(PdfFormLayer, { fields: [] }),
+          createElement(PdfSignatureLayer, { signatures: [] }),
+          createElement(PdfLayerList, {
+            layers: [
+              {
+                id: "l1",
+                name: "Layer 1",
+                visible: true,
+                intent: "View",
+                pageIndices: [0],
+                locked: false,
+              },
+            ],
+          }),
+          createElement(PdfDiffOverlay, {
+            pageIndex: 0,
+            pageHeightPt: 792,
+            scale: 1,
+            changes: [
+              {
+                kind: "added",
+                pageIndexBase: null,
+                pageIndexRevised: 0,
+                baseText: null,
+                revisedText: "Hello",
+                baseRectsPt: [],
+                revisedRectsPt: [{ x: 10, y: 100, width: 50, height: 20 }],
+              },
+            ],
+          }),
+        ),
       );
     });
-    const btn = container.querySelector(
-      '[data-slot="pdf-redaction-tool"]',
+    assert.ok(
+      container.querySelector('[data-slot="pdf-annotation-layer"]') !== null,
+    );
+    assert.ok(container.querySelector('[data-slot="pdf-form-layer"]') !== null);
+    assert.ok(
+      container.querySelector('[data-slot="pdf-signature-layer"]') !== null,
+    );
+
+    const layerBtn = container.querySelector(
+      '[data-slot="pdf-layer-item"]',
     ) as HTMLButtonElement | null;
-    assert.ok(btn);
-    assert.equal(btn.getAttribute("data-state"), "idle");
-    flushSync(() => {
-      btn.click();
-    });
-    assert.equal(btn.getAttribute("data-state"), "active");
+    assert.equal(layerBtn?.getAttribute("data-visible"), "true");
+
+    const diffRect = container.querySelector(
+      '[data-slot="pdf-diff-rect"]',
+    ) as HTMLElement | null;
+    assert.equal(diffRect?.style.top, "672px");
+
     flushSync(() => root.unmount());
     container.remove();
   });

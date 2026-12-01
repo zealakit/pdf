@@ -1,4 +1,4 @@
-import { generatePdf, openPdf } from "../api.js";
+import { generatePdfWithMeta, openPdf } from "../api.js";
 import {
   PdfError,
   type FontLoader,
@@ -209,7 +209,8 @@ export type MarkdownToPdfReport = {
 
 function parseInlineMarkdownRuns(line: string): readonly PdfTextRun[] {
   const runs: PdfTextRun[] = [];
-  const tokenRe = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[([^\]]+)\]\(([^)]+)\))/g;
+  const tokenRe =
+    /(\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*]+\*|_[^_]+_|`[^`]+`|\[((?:\\\]|[^\]])+)\]\(([^)]+)\))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null = tokenRe.exec(line);
   while (match !== null) {
@@ -217,9 +218,17 @@ function parseInlineMarkdownRuns(line: string): readonly PdfTextRun[] {
       runs.push({ text: line.slice(lastIndex, match.index) });
     }
     const token = match[0];
-    if (token.startsWith("**") && token.endsWith("**")) {
+    if (
+      (token.startsWith("**") && token.endsWith("**")) ||
+      (token.startsWith("__") && token.endsWith("__"))
+    ) {
       runs.push({ text: token.slice(2, -2), bold: true });
-    } else if (token.startsWith("*") && token.endsWith("*")) {
+    } else if (token.startsWith("~~") && token.endsWith("~~")) {
+      runs.push({ text: token.slice(2, -2), strikeout: true });
+    } else if (
+      (token.startsWith("*") && token.endsWith("*")) ||
+      (token.startsWith("_") && token.endsWith("_"))
+    ) {
       runs.push({ text: token.slice(1, -1), italic: true });
     } else if (token.startsWith("`") && token.endsWith("`")) {
       runs.push({ text: token.slice(1, -1), code: true });
@@ -238,7 +247,7 @@ function parseInlineMarkdownRuns(line: string): readonly PdfTextRun[] {
         safeUrl = undefined;
       }
       runs.push({
-        text: match[2],
+        text: match[2].replace(/\\([\\\]])/g, "$1"),
         underline: safeUrl !== undefined,
         linkUrl: safeUrl,
       });
@@ -412,7 +421,7 @@ export async function convertMarkdownToPdfWithReport(
     );
   }
   const blocks = parseMarkdownToBlocks(markdown);
-  const pdfBytes = await generatePdf(
+  const { pdfBytes, pageCount } = await generatePdfWithMeta(
     {
       title: options?.title,
       metadata: options?.metadata,
@@ -429,16 +438,11 @@ export async function convertMarkdownToPdfWithReport(
     },
     { signal: options?.signal },
   );
-  const doc = await openPdf(pdfBytes, { signal: options?.signal });
-  try {
-    return {
-      pdfBytes,
-      pageCount: doc.pageCount,
-      blockCount: blocks.length,
-    };
-  } finally {
-    await doc.dispose();
-  }
+  return {
+    pdfBytes,
+    pageCount,
+    blockCount: blocks.length,
+  };
 }
 
 export async function convertMarkdownToPdf(

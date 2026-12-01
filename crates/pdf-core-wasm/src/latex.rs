@@ -106,6 +106,70 @@ fn line_col_at(src: &str, byte_idx: usize) -> (usize, usize) {
     (line, col)
 }
 
+fn find_matching_end_env(src: &str, start: usize, env_name: &str) -> Option<(usize, usize)> {
+    let begin_tag = format!("\\begin{{{env_name}}}");
+    let end_tag = format!("\\end{{{env_name}}}");
+    let mut depth = 1usize;
+    let mut pos = start;
+    while pos < src.len() {
+        let rest = &src[pos..];
+        let next_begin = rest.find(&begin_tag);
+        let next_end = rest.find(&end_tag);
+        match (next_begin, next_end) {
+            (_, None) => return None,
+            (Some(b), Some(e)) if b < e => {
+                depth += 1;
+                pos += b + begin_tag.len();
+            }
+            (_, Some(e)) => {
+                depth -= 1;
+                let abs_end = pos + e;
+                if depth == 0 {
+                    return Some((abs_end, abs_end + end_tag.len()));
+                }
+                pos = abs_end + end_tag.len();
+            }
+        }
+    }
+    None
+}
+
+fn parse_includegraphics_width_pt(opt: Option<&str>) -> f64 {
+    let Some(raw) = opt else {
+        return 280.0;
+    };
+    for part in raw.split(',') {
+        let Some((k, v)) = part.split_once('=') else {
+            continue;
+        };
+        if k.trim().eq_ignore_ascii_case("width") {
+            let val = v.trim();
+            if let Some(num) = val.strip_suffix("\\textwidth").or_else(|| val.strip_suffix("\\linewidth")) {
+                let factor = num.trim().parse::<f64>().unwrap_or(1.0);
+                return (factor * 468.0).clamp(24.0, 720.0);
+            }
+            if let Some(num) = val.strip_suffix("pt") {
+                if let Ok(pt) = num.trim().parse::<f64>() {
+                    return pt.clamp(24.0, 720.0);
+                }
+            } else if let Some(num) = val.strip_suffix("in") {
+                if let Ok(inches) = num.trim().parse::<f64>() {
+                    return (inches * 72.0).clamp(24.0, 720.0);
+                }
+            } else if let Some(num) = val.strip_suffix("cm") {
+                if let Ok(cm) = num.trim().parse::<f64>() {
+                    return (cm * 28.3465).clamp(24.0, 720.0);
+                }
+            } else if let Some(num) = val.strip_suffix("mm") {
+                if let Ok(mm) = num.trim().parse::<f64>() {
+                    return (mm * 2.83465).clamp(24.0, 720.0);
+                }
+            }
+        }
+    }
+    280.0
+}
+
 fn strip_latex_comments_preserving_lines(src: &str) -> String {
     let mut out = String::with_capacity(src.len());
     let mut in_comment = false;
@@ -1273,7 +1337,11 @@ pub fn convert_latex_to_pdf(
                     continue;
                 }
                 "includegraphics" => {
-                    let after_opt = read_bracket_arg(body, end).map(|(_, n)| n).unwrap_or(end);
+                    let (opt_arg, after_opt) = match read_bracket_arg(body, end) {
+                        Some((opt, next)) => (Some(opt), next),
+                        None => (None, end),
+                    };
+                    let width_pt = parse_includegraphics_width_pt(opt_arg.as_deref());
                     if let Some((img_key, after)) = read_braced_arg(body, after_opt) {
                         flush_para(&mut para_buf, &mut blocks, &mut diagnostics, &mut warnings)?;
                         let bytes = resolved_images.get(img_key.trim()).cloned();
@@ -1290,8 +1358,8 @@ pub fn convert_latex_to_pdf(
                                 bytes_len: bytes.as_ref().map(|b| b.len()).unwrap_or(0),
                                 bytes,
                                 bytes_offset: 0,
-                                width_pt: 280.0,
-                                height_pt: Some(160.0),
+                                width_pt,
+                                height_pt: Some((width_pt * 0.57).round()),
                                 alt_text: Some(img_key),
                                 pagination: None,
                             });
@@ -1302,11 +1370,11 @@ pub fn convert_latex_to_pdf(
                 }
                 "begin" => {
                     if let Some((env_name, after_begin_brace)) = read_braced_arg(body, end) {
-                        let end_tag = format!("\\end{{{env_name}}}");
-                        if let Some(end_rel) = body[after_begin_brace..].find(&end_tag) {
+                        if let Some((end_abs, after_env)) =
+                            find_matching_end_env(body, after_begin_brace, &env_name)
+                        {
                             flush_para(&mut para_buf, &mut blocks, &mut diagnostics, &mut warnings)?;
-                            let inner = &body[after_begin_brace..after_begin_brace + end_rel];
-                            let after_env = after_begin_brace + end_rel + end_tag.len();
+                            let inner = &body[after_begin_brace..end_abs];
                             match env_name.as_str() {
                                 "itemize" | "enumerate" | "description" => {
                                     let items = parse_list_items(

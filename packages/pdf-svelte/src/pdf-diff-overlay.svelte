@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import type { PdfDiffChange } from "@zealakit/pdf/diff";
+  import { pdfRectPtToCssRect } from "@zealakit/pdf-ui-core";
 
   type Props = {
     readonly asChild?: boolean | undefined;
@@ -10,9 +11,21 @@
     readonly changes: readonly PdfDiffChange[];
     readonly pageIndex: number;
     readonly scale?: number | undefined;
+    readonly pageHeightPt?: number | undefined;
+    readonly pageWidthPt?: number | undefined;
+    readonly rotation?: 0 | 90 | 180 | 270 | undefined;
   };
 
-  let { asChild = false, child, changes, pageIndex, scale = 1 }: Props = $props();
+  let {
+    asChild = false,
+    child,
+    changes,
+    pageIndex,
+    scale = 1,
+    pageHeightPt = 792,
+    pageWidthPt = 612,
+    rotation = 0,
+  }: Props = $props();
 
   let pageChanges = $derived(
     changes.filter(
@@ -33,14 +46,21 @@
   <div {...mergedProps}>
     {#each pageChanges as change, idx (idx)}
       {#each change.pageIndexRevised === pageIndex ? change.revisedRectsPt : change.baseRectsPt as rect, rIdx (rIdx)}
+        {@const css = pdfRectPtToCssRect(
+          rect,
+          pageHeightPt,
+          scale,
+          rotation,
+          pageWidthPt,
+        )}
         <div
           data-slot="pdf-diff-rect"
           data-diff-kind={change.kind}
           style:position="absolute"
-          style:left={`${rect.x * scale}px`}
-          style:top={`${rect.y * scale}px`}
-          style:width={`${rect.width * scale}px`}
-          style:height={`${rect.height * scale}px`}
+          style:left={`${css.left}px`}
+          style:top={`${css.top}px`}
+          style:width={`${css.width}px`}
+          style:height={`${css.height}px`}
           style:pointer-events="none"
         ></div>
       {/each}

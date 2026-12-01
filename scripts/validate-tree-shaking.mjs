@@ -9,10 +9,10 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const pdfDist = path.join(root, "packages", "pdf", "dist", "index.js");
 
 if (!existsSync(pdfDist)) {
-  console.log(
-    "validate-tree-shaking: packages/pdf/dist not built yet; skipping.",
+  console.error(
+    "validate-tree-shaking: packages/pdf/dist/index.js is missing; run build first.",
   );
-  process.exit(0);
+  process.exit(1);
 }
 
 const coreOut = await build({
@@ -48,10 +48,14 @@ for (const fw of ["vanilla", "react", "vue", "svelte"]) {
     "packages",
     `pdf-${fw}`,
     "dist",
-    "view",
     "index.js",
   );
-  if (!existsSync(viewEntry)) continue;
+  if (!existsSync(viewEntry)) {
+    console.error(
+      `validate-tree-shaking: missing built entry ${path.relative(root, viewEntry)}`,
+    );
+    process.exit(1);
+  }
   const viewOut = await build({
     entryPoints: [viewEntry],
     bundle: true,
@@ -64,23 +68,29 @@ for (const fw of ["vanilla", "react", "vue", "svelte"]) {
       "react-dom",
       "vue",
       "svelte",
+      "*.svelte",
       "@zealakit/pdf",
       "@zealakit/ui-engine",
     ],
   });
   const text = viewOut.outputFiles[0]?.text ?? "";
   const gz = gzipSync(Buffer.from(text), { level: 9 }).byteLength;
-  if (text.includes("PdfAnnotationLayer") || text.includes("PdfSignaturePad")) {
+  if (
+    text.includes("PdfAnnotationLayer") ||
+    text.includes("PdfSignatureLayer") ||
+    text.includes("PdfFormLayer") ||
+    text.includes("PdfDiffOverlay")
+  ) {
     console.error(
-      `validate-tree-shaking: pdf-${fw}/view pulled optional editor symbols!`,
+      `validate-tree-shaking: pdf-${fw} root pulled optional subpath symbols!`,
     );
     process.exit(1);
   }
   if (gz > 25600) {
-    console.error(`validate-tree-shaking: pdf-${fw}/view gz ${gz} > 25600`);
+    console.error(`validate-tree-shaking: pdf-${fw} root gz ${gz} > 25600`);
     process.exit(1);
   }
 }
 console.log(
-  "validate-tree-shaking: dual-Wasm and ./view tree-shaking verified.",
+  "validate-tree-shaking: dual-Wasm and UI root tree-shaking verified.",
 );

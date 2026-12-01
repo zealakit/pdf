@@ -1,58 +1,38 @@
 "use client";
 
 import {
-  useEffect,
-  useMemo,
-  useSyncExternalStore,
+  useState,
   type HTMLAttributes,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import type { PdfAnnotationRecord } from "@zealakit/pdf";
-import {
-  createPdfEditorExtensions,
-  type PdfEditorExtensions,
-} from "@zealakit/pdf-ui-core/extensions";
 
 import { Slot } from "./as-child.js";
 
 export type PdfAnnotationLayerProps = HTMLAttributes<HTMLDivElement> & {
   readonly asChild?: boolean | undefined;
-  readonly extensions?: PdfEditorExtensions | undefined;
   readonly existingAnnotations?: readonly PdfAnnotationRecord[] | undefined;
+  readonly redactionCount?: number | undefined;
   readonly children?: ReactNode | undefined;
 };
 
 export function PdfAnnotationLayer({
   asChild,
-  extensions: externalExt,
-  existingAnnotations,
+  existingAnnotations = [],
+  redactionCount = 0,
   children,
   ...rest
 }: PdfAnnotationLayerProps) {
-  const ext = useMemo(
-    () => externalExt ?? createPdfEditorExtensions(),
-    [externalExt],
-  );
-  useEffect(() => {
-    if (existingAnnotations !== undefined) {
-      ext.hydrateAnnotations(existingAnnotations);
-    }
-  }, [ext, existingAnnotations]);
-  const state = useSyncExternalStore(
-    ext.store.subscribe,
-    ext.store.getSnapshot,
-    ext.store.getSnapshot,
-  );
   return (
     <Slot
       {...rest}
       asChild={asChild}
       defaultTag="div"
       data-slot="pdf-annotation-layer"
-      data-tool={state.activeTool}
-      data-annotation-count={state.annotations.length}
-      data-redaction-count={state.redactions.length}
+      data-existing={existingAnnotations.length > 0 ? "true" : "false"}
+      data-annotation-count={existingAnnotations.length}
+      data-redaction-count={redactionCount}
     >
       {children}
     </Slot>
@@ -61,27 +41,21 @@ export function PdfAnnotationLayer({
 
 export type PdfRedactionToolProps = HTMLAttributes<HTMLButtonElement> & {
   readonly asChild?: boolean | undefined;
-  readonly extensions?: PdfEditorExtensions | undefined;
+  readonly active?: boolean | undefined;
+  readonly onToggle?: ((nextActive: boolean) => void) | undefined;
   readonly children?: ReactNode | undefined;
 };
 
 export function PdfRedactionTool({
   asChild,
-  extensions: externalExt,
+  active: controlledActive,
+  onToggle,
   onClick,
   children,
   ...rest
 }: PdfRedactionToolProps) {
-  const ext = useMemo(
-    () => externalExt ?? createPdfEditorExtensions(),
-    [externalExt],
-  );
-  const state = useSyncExternalStore(
-    ext.store.subscribe,
-    ext.store.getSnapshot,
-    ext.store.getSnapshot,
-  );
-  const active = state.activeTool === "redact";
+  const [uncontrolledActive, setUncontrolledActive] = useState(false);
+  const active = controlledActive ?? uncontrolledActive;
   return (
     <Slot
       {...rest}
@@ -93,7 +67,11 @@ export function PdfRedactionTool({
       onClick={(e: ReactMouseEvent<HTMLButtonElement>) => {
         onClick?.(e);
         if (!e.defaultPrevented) {
-          ext.setTool(active ? "select" : "redact");
+          const next = !active;
+          if (controlledActive === undefined) {
+            setUncontrolledActive(next);
+          }
+          onToggle?.(next);
         }
       }}
     >

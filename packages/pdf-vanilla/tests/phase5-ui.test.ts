@@ -51,7 +51,7 @@ describe("@zealakit/pdf-vanilla Phase 5 ./diff & ./layers", () => {
       '[data-slot="pdf-layer-item"]',
     );
     assert.ok(btn);
-    assert.equal(btn.getAttribute("data-layer-visible"), "false");
+    assert.equal(btn.getAttribute("data-visible"), "false");
     btn.click();
     assert.deepEqual(toggled, ["ocg_2_0:true"]);
     detachLayers();

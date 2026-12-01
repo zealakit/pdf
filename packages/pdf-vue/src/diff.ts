@@ -1,5 +1,6 @@
 import { defineComponent, h, type PropType } from "vue";
 import type { PdfDiffChange } from "@zealakit/pdf/diff";
+import { pdfRectPtToCssRect } from "@zealakit/pdf-ui-core";
 
 export const PdfDiffOverlay = defineComponent({
   name: "PdfDiffOverlay",
@@ -15,6 +16,18 @@ export const PdfDiffOverlay = defineComponent({
     scale: {
       type: Number,
       default: 1,
+    },
+    pageHeightPt: {
+      type: Number,
+      default: 792,
+    },
+    pageWidthPt: {
+      type: Number,
+      default: 612,
+    },
+    rotation: {
+      type: Number as PropType<0 | 90 | 180 | 270>,
+      default: 0,
     },
   },
   setup(props, { attrs, slots }) {
@@ -38,21 +51,28 @@ export const PdfDiffOverlay = defineComponent({
               (c.pageIndexRevised === props.pageIndex
                 ? c.revisedRectsPt
                 : c.baseRectsPt
-              ).map((r, rIdx) =>
-                h("div", {
+              ).map((r, rIdx) => {
+                const css = pdfRectPtToCssRect(
+                  r,
+                  props.pageHeightPt,
+                  props.scale,
+                  props.rotation,
+                  props.pageWidthPt,
+                );
+                return h("div", {
                   key: `${idx}-${rIdx}`,
                   "data-slot": "pdf-diff-rect",
                   "data-diff-kind": c.kind,
                   style: {
                     position: "absolute",
-                    left: `${r.x * props.scale}px`,
-                    top: `${r.y * props.scale}px`,
-                    width: `${r.width * props.scale}px`,
-                    height: `${r.height * props.scale}px`,
+                    left: `${css.left}px`,
+                    top: `${css.top}px`,
+                    width: `${css.width}px`,
+                    height: `${css.height}px`,
                     pointerEvents: "none",
                   },
-                }),
-              ),
+                });
+              }),
             ),
       );
     };

@@ -12,11 +12,16 @@ type QueuedJob = {
   readonly id: number;
   readonly priority: PriorityLane;
   readonly seq: number;
-  readonly op: string;
-  readonly payload: unknown;
+  readonly run: () => Promise<unknown>;
   readonly signal: AbortSignal | undefined;
+  readonly cleanupAbort: (() => void) | undefined;
   readonly resolve: (val: unknown) => void;
   readonly reject: (err: unknown) => void;
+};
+
+type PooledWorker = {
+  readonly call: (op: string, payload: unknown) => Promise<unknown>;
+  readonly terminate: () => Promise<unknown> | void;
 };
 
 let runtimeConfig: PdfRuntimeConfig = {
@@ -24,6 +29,205 @@ let runtimeConfig: PdfRuntimeConfig = {
   maxWorkers: 2,
   idleTimeoutMs: 30_000,
 };
+
+const activeWorkers = new Set<PooledWorker>();
+let dedicatedWorkerPromise: Promise<PooledWorker | null> | null = null;
+
+async function getOrCreateDedicatedWorker(): Promise<PooledWorker | null> {
+  if (runtimeConfig.worker === false) {
+    return null;
+  }
+  const hasExplicitWorker =
+    runtimeConfig.worker === true || runtimeConfig.workerUrl !== undefined;
+  if (!hasExplicitWorker) {
+    return null;
+  }
+  if (dedicatedWorkerPromise !== null) {
+    return dedicatedWorkerPromise;
+  }
+  dedicatedWorkerPromise = (async (): Promise<PooledWorker | null> => {
+    let reqId = 1;
+    const inflight = new Map<
+      number,
+      {
+        readonly resolve: (v: unknown) => void;
+        readonly reject: (e: unknown) => void;
+      }
+    >();
+
+    const handleWorkerMessage = (msg: {
+      readonly id: number;
+      readonly ok: boolean;
+      readonly result?: unknown;
+      readonly error?: {
+        readonly code: PdfErrorCode;
+        readonly domain: PdfDomain;
+        readonly message: string;
+        readonly recoverable: boolean;
+        readonly details?: Readonly<Record<string, unknown>> | undefined;
+      };
+    }): void => {
+      const entry = inflight.get(msg.id);
+      if (entry === undefined) {
+        return;
+      }
+      inflight.delete(msg.id);
+      if (msg.ok) {
+        entry.resolve(msg.result);
+      } else {
+        const e = msg.error;
+        entry.reject(
+          new PdfError(
+            e?.code ?? "PDF1004_WASM_TRAP",
+            e?.domain ?? "runtime",
+            e?.message ?? "Worker operation failed.",
+            e?.recoverable ?? false,
+            e?.details ?? {},
+          ),
+        );
+      }
+    };
+
+    const rejectAllInflight = (err: PdfError): void => {
+      for (const [, entry] of inflight) {
+        entry.reject(err);
+      }
+      inflight.clear();
+    };
+
+    if (typeof Worker === "function") {
+      try {
+        const wUrl =
+          runtimeConfig.workerUrl ??
+          new URL("./worker/browser-worker.js", import.meta.url);
+        const w = new Worker(wUrl, { type: "module" });
+        const pooled: PooledWorker = {
+          call: (op, payload) =>
+            new Promise((resolve, reject) => {
+              const id = reqId++;
+              inflight.set(id, { resolve, reject });
+              w.postMessage({ id, op, payload });
+            }),
+          terminate: () => {
+            rejectAllInflight(
+              new PdfError(
+                "PDF1005_ABORTED",
+                "runtime",
+                "PDF workers disposed.",
+                true,
+              ),
+            );
+            w.terminate();
+          },
+        };
+        w.onmessage = (ev: MessageEvent) => {
+          handleWorkerMessage(
+            ev.data as Parameters<typeof handleWorkerMessage>[0],
+          );
+        };
+        w.onerror = (ev: ErrorEvent) => {
+          activeWorkers.delete(pooled);
+          dedicatedWorkerPromise = null;
+          simulateWorkerTrapForWorker(0);
+          rejectAllInflight(
+            new PdfError(
+              "PDF1004_WASM_TRAP",
+              "runtime",
+              ev.message || "PDF worker crashed.",
+              false,
+            ),
+          );
+        };
+        activeWorkers.add(pooled);
+        return pooled;
+      } catch (err) {
+        if (runtimeConfig.worker === true) {
+          throw err;
+        }
+        return null;
+      }
+    }
+
+    if (
+      typeof process !== "undefined" &&
+      typeof process.versions?.node === "string"
+    ) {
+      try {
+        const wtSpec = "node:worker_threads";
+        const { Worker: NodeWorker } = (await import(
+          /* @vite-ignore */ wtSpec
+        )) as {
+          readonly Worker: new (url: URL | string) => {
+            on: (ev: string, fn: (arg: unknown) => void) => void;
+            postMessage: (msg: unknown) => void;
+            terminate: () => Promise<number>;
+          };
+        };
+        const wUrl =
+          runtimeConfig.workerUrl ??
+          new URL("./worker/node-worker.js", import.meta.url);
+        const w = new NodeWorker(wUrl);
+        let terminating = false;
+        const pooled: PooledWorker = {
+          call: (op, payload) =>
+            new Promise((resolve, reject) => {
+              const id = reqId++;
+              inflight.set(id, { resolve, reject });
+              w.postMessage({ id, op, payload });
+            }),
+          terminate: () => {
+            terminating = true;
+            rejectAllInflight(
+              new PdfError(
+                "PDF1005_ABORTED",
+                "runtime",
+                "PDF workers disposed.",
+                true,
+              ),
+            );
+            return w.terminate();
+          },
+        };
+        w.on("message", (data: unknown) => {
+          handleWorkerMessage(
+            data as Parameters<typeof handleWorkerMessage>[0],
+          );
+        });
+        const onCrash = (reason: string): void => {
+          activeWorkers.delete(pooled);
+          dedicatedWorkerPromise = null;
+          if (!terminating) {
+            simulateWorkerTrapForWorker(0);
+            rejectAllInflight(
+              new PdfError("PDF1004_WASM_TRAP", "runtime", reason, false),
+            );
+          }
+        };
+        w.on("error", (err: unknown) => {
+          onCrash(err instanceof Error ? err.message : String(err));
+        });
+        w.on("exit", (code: unknown) => {
+          onCrash(`PDF worker exited unexpectedly (code ${String(code)}).`);
+        });
+        activeWorkers.add(pooled);
+        return pooled;
+      } catch (err) {
+        if (runtimeConfig.worker === true) {
+          throw err;
+        }
+        return null;
+      }
+    }
+    return null;
+  })().catch((err: unknown) => {
+    dedicatedWorkerPromise = null;
+    if (runtimeConfig.worker === true) {
+      throw err;
+    }
+    return null;
+  });
+  return dedicatedWorkerPromise;
+}
 
 let nextJobId = 1;
 let nextSeq = 1;
@@ -100,14 +304,22 @@ export async function disposePdfWorkers(): Promise<void> {
       new PdfError("PDF1005_ABORTED", "runtime", "PDF workers disposed.", true),
     );
   }
+  dedicatedWorkerPromise = null;
+  for (const worker of activeWorkers) {
+    try {
+      await worker.terminate();
+    } catch {
+      // Ignore worker termination failures
+    }
+  }
+  activeWorkers.clear();
   handleWorkerMap.clear();
 }
 
-export function schedulePdfOp<T>(
-  op: string,
-  payload: unknown,
-  priority: PriorityLane = 2,
-  signal?: AbortSignal,
+export function scheduleLaneTask<T>(
+  priority: PriorityLane,
+  signal: AbortSignal | undefined,
+  run: () => Promise<T>,
 ): Promise<T> {
   if (signal?.aborted) {
     return Promise.reject(
@@ -121,13 +333,14 @@ export function schedulePdfOp<T>(
   }
 
   return new Promise<T>((resolve, reject) => {
+    let cleanupAbort: (() => void) | undefined;
     const job: QueuedJob = {
       id: nextJobId++,
       priority,
       seq: nextSeq++,
-      op,
-      payload,
+      run,
       signal,
+      cleanupAbort: () => cleanupAbort?.(),
       resolve: resolve as (val: unknown) => void,
       reject,
     };
@@ -148,6 +361,7 @@ export function schedulePdfOp<T>(
         }
       };
       signal.addEventListener("abort", onAbort, { once: true });
+      cleanupAbort = () => signal.removeEventListener("abort", onAbort);
     }
 
     queue.push(job);
@@ -155,6 +369,21 @@ export function schedulePdfOp<T>(
       a.priority !== b.priority ? a.priority - b.priority : a.seq - b.seq,
     );
     void drainQueue();
+  });
+}
+
+export function schedulePdfOp<T>(
+  op: string,
+  payload: unknown,
+  priority: PriorityLane = 2,
+  signal?: AbortSignal,
+): Promise<T> {
+  return scheduleLaneTask<T>(priority, signal, async () => {
+    const worker = await getOrCreateDedicatedWorker();
+    if (worker !== null) {
+      return (await worker.call(op, payload)) as T;
+    }
+    return (await dispatchWorkerOp(op, payload)) as T;
   });
 }
 
@@ -166,6 +395,7 @@ async function drainQueue(): Promise<void> {
       break;
     }
     if (job.signal?.aborted) {
+      job.cleanupAbort?.();
       job.reject(
         new PdfError("PDF1005_ABORTED", "runtime", "Operation aborted.", true),
       );
@@ -173,6 +403,7 @@ async function drainQueue(): Promise<void> {
     }
     activeCount++;
     void executeJob(job).finally(() => {
+      job.cleanupAbort?.();
       activeCount--;
       void drainQueue();
     });
@@ -181,7 +412,7 @@ async function drainQueue(): Promise<void> {
 
 async function executeJob(job: QueuedJob): Promise<void> {
   try {
-    const result = await dispatchWorkerOp(job.op, job.payload);
+    const result = await job.run();
     if (job.signal?.aborted) {
       job.reject(
         new PdfError("PDF1005_ABORTED", "runtime", "Operation aborted.", true),

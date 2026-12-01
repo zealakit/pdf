@@ -42,6 +42,7 @@ fn converts_styled_html_with_vietnamese_tables_and_ignores_web_css() {
         title: Some("Invoice".to_string()),
         metadata: None,
         resolved_images: None,
+        on_asset_error: None,
     })
     .expect("convert html");
 

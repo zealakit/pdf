@@ -1,9 +1,10 @@
-import { openPdf } from "../api.js";
+import { convertToPdfA, openPdf } from "../api.js";
 import {
   PdfError,
   type FontLoader,
   type FontSource,
   type GeneratePdfSpec,
+  type PdfArchivalProfile,
   type PdfCallOptions,
   type PdfDocumentHandle,
   type PdfExportAsset,
@@ -44,11 +45,13 @@ export type HtmlToPdfOptions = PdfCallOptions & {
   readonly pagination?: PdfPaginationPolicy | undefined;
   readonly fonts?: Readonly<Record<string, FontSource>> | undefined;
   readonly fontLoader?: FontLoader | undefined;
+  readonly assets?: Readonly<Record<string, Uint8Array>> | undefined;
   readonly assetFetcher?:
     | ((url: string, signal?: AbortSignal | undefined) => Promise<Uint8Array>)
     | undefined;
   readonly onAssetError?: HtmlAssetErrorPolicy | undefined;
   readonly metadata?: Partial<PdfMetadata> | undefined;
+  readonly archivalProfile?: PdfArchivalProfile | undefined;
 };
 
 export type HtmlToPdfWarning = {
@@ -138,6 +141,7 @@ export async function convertHtmlToPdfWithReport(
       baseUrl: options?.baseUrl,
       assetFetcher: options?.assetFetcher,
       onAssetError: options?.onAssetError,
+      preloadedAssets: options?.assets,
       signal: options?.signal,
     });
     assetWarnings = checked.warnings;
@@ -169,33 +173,50 @@ export async function convertHtmlToPdfWithReport(
     );
   }
 
-  return withFontLoaderRetry(options?.fonts, options?.fontLoader, (fonts) =>
-    schedulePdfOp<HtmlToPdfResult>(
-      "convertHtml",
-      {
-        spec: {
-          html,
-          snapshot,
-          title: options?.title ?? options?.metadata?.title ?? undefined,
-          metadata: options?.metadata,
-          baseCss: options?.baseCss,
-          headerText: options?.headerText,
-          footerText: options?.footerText,
-          headerHtml: options?.headerHtml,
-          footerHtml: options?.footerHtml,
-          pageSize: options?.pageSize,
-          orientation: options?.orientation,
-          marginsPt: options?.marginsPt,
-          pagination: options?.pagination,
-          assetWarnings,
-          resolvedImages,
-          fonts,
+  const compiled = await withFontLoaderRetry(
+    options?.fonts,
+    options?.fontLoader,
+    (fonts) =>
+      schedulePdfOp<HtmlToPdfResult>(
+        "convertHtml",
+        {
+          spec: {
+            html,
+            snapshot,
+            title: options?.title ?? options?.metadata?.title ?? undefined,
+            metadata: options?.metadata,
+            baseCss: options?.baseCss,
+            headerText: options?.headerText,
+            footerText: options?.footerText,
+            headerHtml: options?.headerHtml,
+            footerHtml: options?.footerHtml,
+            pageSize: options?.pageSize,
+            orientation: options?.orientation,
+            marginsPt: options?.marginsPt,
+            pagination: options?.pagination,
+            assetWarnings,
+            resolvedImages,
+            onAssetError: options?.onAssetError,
+            fonts,
+          },
         },
-      },
-      2,
-      options?.signal,
-    ),
+        2,
+        options?.signal,
+      ),
   );
+  if (options?.archivalProfile !== undefined) {
+    const converted = await convertToPdfA(compiled.pdfBytes, {
+      profile: options.archivalProfile,
+      signal: options.signal,
+      limits: options.limits,
+    });
+    return {
+      pdfBytes: converted.pdfBytes,
+      pageCount: compiled.pageCount,
+      warnings: compiled.warnings,
+    };
+  }
+  return compiled;
 }
 
 export async function convertHtmlToPdf(

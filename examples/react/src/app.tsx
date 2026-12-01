@@ -49,14 +49,11 @@ import {
   type PdfSignatureVerificationReport,
 } from "@zealakit/pdf/sign";
 import { PdfPage, PdfRoot, PdfToolbar, PdfViewport } from "@zealakit/pdf-react";
-import {
-  PdfAnnotationLayer,
-  PdfRedactionTool,
-} from "@zealakit/pdf-react/annotate";
+import { PdfAnnotationLayer } from "@zealakit/pdf-react/annotate";
 import { PdfDiffOverlay } from "@zealakit/pdf-react/diff";
 import { PdfLayerList } from "@zealakit/pdf-react/layers";
 import { PdfOutline } from "@zealakit/pdf-react/outline";
-import { PdfSearch } from "@zealakit/pdf-react/search";
+import { PdfSearchBar } from "@zealakit/pdf-react/search";
 import { PdfThumbnails } from "@zealakit/pdf-react/thumbnails";
 import {
   HTML_PAPER_FORMATS,
@@ -871,7 +868,7 @@ export function App() {
                   placeholder="Search text in PDF…"
                   style={{ flex: 1 }}
                 />
-                <PdfSearch />
+                <PdfSearchBar />
                 <span className="pill">{matches.length} match(es)</span>
               </PdfToolbar>
               <PdfViewport>
@@ -962,17 +959,17 @@ export function App() {
                 >
                   Highlight (Drag)
                 </button>
-                <PdfRedactionTool
+                <button
+                  type="button"
+                  data-slot="pdf-redaction-tool"
                   data-active={editorTool === "redact"}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setEditorTool((t) =>
-                      t === "redact" ? "select" : "redact",
-                    );
-                  }}
+                  aria-pressed={editorTool === "redact"}
+                  onClick={() =>
+                    setEditorTool((t) => (t === "redact" ? "select" : "redact"))
+                  }
                 >
                   Redact (Drag Area)
-                </PdfRedactionTool>
+                </button>
               </div>
             </div>
 

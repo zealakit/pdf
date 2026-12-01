@@ -1,8 +1,47 @@
 # @zealakit/pdf-react
 
-Composable headless React primitives (7 tree-shakeable subpaths, asChild) for @zealakit/pdf.
+![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
+面向 `@zealakit/pdf` 的无样式只读 React 原语组件库（**9 个可 Tree-Shaking 子路径**，支持 `asChild`）。
 
-- 版本: `1.0.0-beta.1`
-- 许可证: MIT (nqhed - Huy Ed. Nguyen)
+- **版本：** `1.0.0-beta.1`
+- **许可证：** MIT (`nqhed - Huy Ed. Nguyen`)
+- **语言：** [English](./README.md) | [Tiếng Việt](./README_VI.md) | 中文
 
-阅读 [English](./README.md) | [Tiếng Việt](./README_VI.md).
+## 安装
+
+```bash
+pnpm add @zealakit/pdf @zealakit/pdf-react @zealakit/ui-engine react react-dom
+```
+
+## 9 个只读子路径
+
+| 子路径 | 组件 | 说明 |
+| --- | --- | --- |
+| `@zealakit/pdf-react` | `PdfRoot`, `PdfViewport`, `PdfPage`, `PdfToolbar`, `usePdfState` | 核心阅读器容器与键盘导航 |
+| `@zealakit/pdf-react/outline` | `PdfOutline` | 文档大纲书签 |
+| `@zealakit/pdf-react/thumbnails` | `PdfThumbnails` | 页面缩略图列表 |
+| `@zealakit/pdf-react/search` | `PdfSearchBar` (`data-slot="pdf-search-bar"`) | 搜索结果状态栏 |
+| `@zealakit/pdf-react/forms` | `PdfFormLayer` (`data-slot="pdf-form-layer"`) | 只读表单覆盖层 |
+| `@zealakit/pdf-react/annotate` | `PdfAnnotationLayer` (`data-slot="pdf-annotation-layer"`) | 只读批注覆盖层 |
+| `@zealakit/pdf-react/sign` | `PdfSignatureLayer` (`data-slot="pdf-signature-layer"`) | 只读签名状态覆盖层 |
+| `@zealakit/pdf-react/diff` | `PdfDiffOverlay` | 基于仿射坐标的差异高亮 |
+| `@zealakit/pdf-react/layers` | `PdfLayerList` (`data-visible="true" \| "false"`) | `/OCG` 图层开关列表 |
+
+## 快速示例
+
+```tsx
+import { PdfPage, PdfRoot, PdfToolbar, PdfViewport } from "@zealakit/pdf-react";
+import { PdfOutline } from "@zealakit/pdf-react/outline";
+
+export function Viewer() {
+  return (
+    <PdfRoot pageCount={3} className="pdf-shell">
+      <PdfToolbar />
+      <PdfOutline />
+      <PdfViewport>
+        <PdfPage pageIndex={0} />
+      </PdfViewport>
+    </PdfRoot>
+  );
+}
+```

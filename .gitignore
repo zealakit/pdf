@@ -9,6 +9,7 @@ monitor/reports/*
 *.tsbuildinfo
 .svelte-kit/
 .next/
+.vite/
 .DS_Store
 playwright-report/
 test-results/

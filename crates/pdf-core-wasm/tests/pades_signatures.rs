@@ -98,6 +98,7 @@ fn pades_bb_and_bt_and_sequential_countersign() {
                 placeholder_bytes: Some(8192),
                 visible_page_index: None,
                 visible_rect_pt: None,
+                visible_label: None,
             },
         )
     })
@@ -144,6 +145,7 @@ fn pades_bb_and_bt_and_sequential_countersign() {
                 placeholder_bytes: Some(8192),
                 visible_page_index: None,
                 visible_rect_pt: None,
+                visible_label: None,
             },
         )
     })
@@ -202,6 +204,7 @@ fn pades_placeholder_too_small_returns_pdf4009() {
                 placeholder_bytes: Some(64),
                 visible_page_index: None,
                 visible_rect_pt: None,
+                visible_label: None,
             },
         )
     })

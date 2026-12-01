@@ -33,6 +33,42 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./outline": {
+      "types": "./dist/outline.d.ts",
+      "svelte": "./dist/outline.js",
+      "import": "./dist/outline.js",
+      "default": "./dist/outline.js"
+    },
+    "./thumbnails": {
+      "types": "./dist/thumbnails.d.ts",
+      "svelte": "./dist/thumbnails.js",
+      "import": "./dist/thumbnails.js",
+      "default": "./dist/thumbnails.js"
+    },
+    "./search": {
+      "types": "./dist/search.d.ts",
+      "svelte": "./dist/search.js",
+      "import": "./dist/search.js",
+      "default": "./dist/search.js"
+    },
+    "./forms": {
+      "types": "./dist/forms.d.ts",
+      "svelte": "./dist/forms.js",
+      "import": "./dist/forms.js",
+      "default": "./dist/forms.js"
+    },
+    "./annotate": {
+      "types": "./dist/annotate.d.ts",
+      "svelte": "./dist/annotate.js",
+      "import": "./dist/annotate.js",
+      "default": "./dist/annotate.js"
+    },
+    "./sign": {
+      "types": "./dist/sign.d.ts",
+      "svelte": "./dist/sign.js",
+      "import": "./dist/sign.js",
+      "default": "./dist/sign.js"
+    },
     "./diff": {
       "types": "./dist/diff.d.ts",
       "svelte": "./dist/diff.js",
@@ -64,7 +100,7 @@
     "svelte-check": "^4.1.0"
   },
   "scripts": {
-    "build": "rm -rf dist && svelte-package -i src -o dist && node ../../scripts/vendor-core.mjs packages/pdf-svelte",
+    "build": "rm -rf dist .svelte-kit && svelte-package -i src -o dist && node ../../scripts/vendor-core.mjs packages/pdf-svelte",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json && tsc -p tests/tsconfig.json --noEmit",
     "test": "pnpm build && node --conditions=browser --import ./tests/setup.ts --test tests/*.test.ts",
     "clean": "rm -rf dist",

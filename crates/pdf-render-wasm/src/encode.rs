@@ -38,6 +38,12 @@ pub fn encode_rgba_output(
             Ok((out, "png", "image/png"))
         }
         "jpeg" => {
+            if width_px > 65_535 || height_px > 65_535 {
+                return Err(PdfWasmError::canvas_area_exceeded(
+                    u64::from(width_px),
+                    u64::from(height_px),
+                ));
+            }
             let mut rgb = Vec::with_capacity((width_px as usize) * (height_px as usize) * 3);
             for px in rgba.as_chunks::<4>().0 {
                 rgb.push(px[0]);

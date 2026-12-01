@@ -1,3 +1,4 @@
+import { isBlockedPrivateHost } from "../net-safety.js";
 import { PdfError } from "../types.js";
 
 export type PdfElementLike = {
@@ -103,10 +104,12 @@ export function isPdfElementLike(input: unknown): input is PdfElementLike {
 function isSafeAssetUrl(raw: string, baseUrl?: string): string | null {
   try {
     const resolved = baseUrl ? new URL(raw, baseUrl) : new URL(raw);
+    if (resolved.protocol === "data:") {
+      return resolved.href;
+    }
     if (
-      resolved.protocol === "https:" ||
-      resolved.protocol === "http:" ||
-      resolved.protocol === "data:"
+      (resolved.protocol === "https:" || resolved.protocol === "http:") &&
+      !isBlockedPrivateHost(resolved.hostname)
     ) {
       return resolved.href;
     }
@@ -127,6 +130,9 @@ async function resolveImageUrl(
   warnings: HtmlAssetWarning[],
   resolvedImages: Record<string, number[]>,
 ): Promise<boolean> {
+  if (resolvedImages[rawSrc] !== undefined) {
+    return true;
+  }
   const safeUrl = isSafeAssetUrl(rawSrc, baseUrl);
   if (safeUrl === null) {
     if (onAssetError === "throw") {
@@ -176,7 +182,10 @@ async function resolveImageUrl(
       }
       bytes = new Uint8Array(await resp.arrayBuffer());
     }
-    if (bytes.byteLength > 0 && bytes.byteLength <= 4_194_304) {
+    if (bytes.byteLength > 4_194_304) {
+      throw new Error("asset_too_large");
+    }
+    if (bytes.byteLength > 0) {
       resolvedImages[rawSrc] = Array.from(bytes);
     }
     return true;
@@ -357,6 +366,7 @@ export async function checkHtmlStringAssets(
       | ((url: string, signal?: AbortSignal | undefined) => Promise<Uint8Array>)
       | undefined;
     readonly onAssetError?: "placeholder" | "omit" | "throw" | undefined;
+    readonly preloadedAssets?: Readonly<Record<string, Uint8Array>> | undefined;
     readonly signal?: AbortSignal | undefined;
   },
 ): Promise<{
@@ -365,6 +375,13 @@ export async function checkHtmlStringAssets(
 }> {
   const warnings: HtmlAssetWarning[] = [];
   const resolvedImages: Record<string, number[]> = {};
+  if (options.preloadedAssets !== undefined) {
+    for (const [key, bytes] of Object.entries(options.preloadedAssets)) {
+      if (bytes.byteLength > 0 && bytes.byteLength <= 4_194_304) {
+        resolvedImages[key] = Array.from(bytes);
+      }
+    }
+  }
   const policy = options.onAssetError ?? "placeholder";
   const imgSrcRe = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
   for (const match of html.matchAll(imgSrcRe)) {

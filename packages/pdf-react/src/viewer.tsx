@@ -35,7 +35,7 @@ export function PdfRoot({
   children,
   ...rest
 }: PdfRootProps) {
-  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
+  const [rootEl, setRootEl] = useState<HTMLElement | null>(null);
   const controller = useMemo(
     () =>
       externalController ??
@@ -70,7 +70,9 @@ export function PdfRoot({
         {...rest}
         asChild={asChild}
         defaultTag="div"
-        onNode={setRootEl}
+        onNode={(node) => {
+          setRootEl(node instanceof HTMLElement ? node : null);
+        }}
         data-slot="pdf-root"
         data-state={state.status}
         data-current-page={state.currentPage}

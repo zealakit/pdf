@@ -24,6 +24,7 @@ export type PdfViewerState = {
   readonly searchQuery: string;
   readonly searchHits: readonly PdfSearchMatch[];
   readonly activeHitIndex: number;
+  readonly hiddenLayerIds: readonly string[];
 };
 
 export type PdfViewerControllerOptions = {
@@ -53,6 +54,8 @@ export type PdfViewerController = {
   ) => void;
   readonly nextSearchHit: () => void;
   readonly prevSearchHit: () => void;
+  readonly setHiddenLayerIds: (ids: readonly string[]) => void;
+  readonly toggleLayerVisibility: (layerId: string) => void;
   readonly destroy: () => void;
 };
 
@@ -84,6 +87,7 @@ export function createPdfViewerController(
     searchQuery: "",
     searchHits: [],
     activeHitIndex: -1,
+    hiddenLayerIds: [],
   });
 
   const goToPage = (pageIndex: number): void => {
@@ -200,6 +204,20 @@ export function createPdfViewerController(
       const hit = st.searchHits[prevIdx];
       store.setState((s) => ({ ...s, activeHitIndex: prevIdx }));
       if (hit !== undefined) goToPage(hit.pageIndex);
+    },
+    setHiddenLayerIds(ids: readonly string[]) {
+      store.setState((s) => ({ ...s, hiddenLayerIds: [...ids] }));
+    },
+    toggleLayerVisibility(layerId: string) {
+      store.setState((s) => {
+        const exists = s.hiddenLayerIds.includes(layerId);
+        return {
+          ...s,
+          hiddenLayerIds: exists
+            ? s.hiddenLayerIds.filter((id) => id !== layerId)
+            : [...s.hiddenLayerIds, layerId],
+        };
+      });
     },
     destroy() {
       // No background timers to tear down

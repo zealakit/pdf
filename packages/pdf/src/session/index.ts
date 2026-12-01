@@ -52,13 +52,15 @@ export function createPdfHistory(
       return totalBytes;
     },
     current(): Uint8Array {
-      return snapshots[cursor] ?? new Uint8Array(0);
+      return (snapshots[cursor] ?? new Uint8Array(0)).slice();
     },
     peekUndo(): Uint8Array | undefined {
-      return cursor > 0 ? snapshots[cursor - 1] : undefined;
+      return cursor > 0 ? snapshots[cursor - 1]?.slice() : undefined;
     },
     peekRedo(): Uint8Array | undefined {
-      return cursor < snapshots.length - 1 ? snapshots[cursor + 1] : undefined;
+      return cursor < snapshots.length - 1
+        ? snapshots[cursor + 1]?.slice()
+        : undefined;
     },
     push(bytes: Uint8Array): void {
       const removed = snapshots.splice(cursor + 1);
@@ -216,11 +218,11 @@ export async function createPdfSession(
         );
       });
     },
-    async dispose(): Promise<void> {
-      await handle.dispose();
+    dispose(): Promise<void> {
+      return serialize(() => handle.dispose());
     },
-    async [Symbol.asyncDispose](): Promise<void> {
-      await handle.dispose();
+    [Symbol.asyncDispose](): Promise<void> {
+      return serialize(() => handle.dispose());
     },
   };
 }

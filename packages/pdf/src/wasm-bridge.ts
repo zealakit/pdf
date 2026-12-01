@@ -211,6 +211,12 @@ let configuredCoreSource:
   | URL
   | string
   | undefined;
+let configuredRenderSource:
+  | WebAssembly.Module
+  | BufferSource
+  | URL
+  | string
+  | undefined;
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -221,6 +227,18 @@ export function setCoreWasmSource(options?: PdfWasmInitOptions): void {
     coreExports = null;
     coreInitPromise = null;
   }
+  if (options?.render !== undefined) {
+    configuredRenderSource = options.render;
+  }
+}
+
+export function getRenderWasmSource():
+  | WebAssembly.Module
+  | BufferSource
+  | URL
+  | string
+  | undefined {
+  return configuredRenderSource;
 }
 
 export async function normalizePdfInput(input: PdfInput): Promise<Uint8Array> {
@@ -318,10 +336,15 @@ export async function ensureCoreWasm(): Promise<WasmExports> {
   if (coreInitPromise !== null) {
     return coreInitPromise;
   }
-  coreInitPromise = loadWasmModule(configuredCoreSource).then((instance) => {
-    coreExports = instance.exports as unknown as WasmExports;
-    return coreExports;
-  });
+  coreInitPromise = loadWasmModule(configuredCoreSource)
+    .then((instance) => {
+      coreExports = instance.exports as unknown as WasmExports;
+      return coreExports;
+    })
+    .catch((err: unknown) => {
+      coreInitPromise = null;
+      throw err;
+    });
   return coreInitPromise;
 }
 
@@ -496,14 +519,28 @@ export async function callCoreMergeBytes(
 export async function callCoreGenerateBytes(
   spec: unknown,
 ): Promise<Uint8Array> {
+  const res = await callCoreGenerateWithMeta(spec);
+  return res.pdfBytes;
+}
+
+export async function callCoreGenerateWithMeta(spec: unknown): Promise<{
+  readonly pdfBytes: Uint8Array;
+  readonly pageCount: number;
+}> {
   const exp = await ensureCoreWasm();
   const specBytes = textEncoder.encode(JSON.stringify(spec));
-  let out: Uint8Array = new Uint8Array(0);
+  let res: { readonly out: Uint8Array; readonly metaText: string } | undefined;
   withAlloc(exp, specBytes, (sPtr, sLen) => {
     exp.pdf_generate(sPtr, sLen);
-    out = readResult(exp).out;
+    res = readResult(exp);
   });
-  return out;
+  const parsed = res?.metaText
+    ? (JSON.parse(res.metaText) as { readonly pageCount?: number })
+    : {};
+  return {
+    pdfBytes: res?.out ?? new Uint8Array(0),
+    pageCount: typeof parsed.pageCount === "number" ? parsed.pageCount : 0,
+  };
 }
 
 export async function callCoreConvertHtml(spec: unknown): Promise<{

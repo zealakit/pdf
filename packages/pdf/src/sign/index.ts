@@ -10,6 +10,7 @@ import { schedulePdfOp } from "../worker-scheduler.js";
 import {
   bytesToHex,
   verifySignatureWithWebCrypto,
+  verifyX509ChainAndRevocation,
   type PdfHashAlgorithm,
   type PdfSignatureAlgorithm,
   type PdfSigner,
@@ -154,7 +155,7 @@ function validateTsaUrl(rawUrl: string): URL {
     parsed = new URL(rawUrl);
   } catch {
     throw new PdfError(
-      "PDF4010_SIGNATURE_INVALID",
+      "PDF4014_TIMESTAMP_FAILED",
       "runtime",
       "Invalid TSA URL",
       true,
@@ -162,13 +163,108 @@ function validateTsaUrl(rawUrl: string): URL {
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new PdfError(
-      "PDF4010_SIGNATURE_INVALID",
+      "PDF4014_TIMESTAMP_FAILED",
       "runtime",
       `Unsupported TSA protocol: ${parsed.protocol}`,
       true,
     );
   }
   return parsed;
+}
+
+function readDerNode(
+  bytes: Uint8Array,
+  offset: number,
+): {
+  readonly tag: number;
+  readonly content: Uint8Array;
+  readonly raw: Uint8Array;
+  readonly nextOffset: number;
+} | null {
+  if (offset + 2 > bytes.length) {
+    return null;
+  }
+  const tag = bytes[offset] ?? 0;
+  const first = bytes[offset + 1] ?? 0;
+  let len = 0;
+  let hdr = 2;
+  if ((first & 0x80) === 0) {
+    len = first;
+  } else {
+    const cnt = first & 0x7f;
+    if (cnt === 0 || cnt > 4 || offset + 2 + cnt > bytes.length) {
+      return null;
+    }
+    for (let i = 0; i < cnt; i++) {
+      len = (len << 8) | (bytes[offset + 2 + i] ?? 0);
+    }
+    hdr = 2 + cnt;
+  }
+  const end = offset + hdr + len;
+  if (end > bytes.length) {
+    return null;
+  }
+  return {
+    tag,
+    content: bytes.subarray(offset + hdr, end),
+    raw: bytes.subarray(offset, end),
+    nextOffset: end,
+  };
+}
+
+export function unwrapRfc3161TimeStampToken(derBytes: Uint8Array): Uint8Array {
+  const outer = readDerNode(derBytes, 0);
+  if (!outer || outer.tag !== 0x30) {
+    throw new PdfError(
+      "PDF4014_TIMESTAMP_FAILED",
+      "runtime",
+      "Invalid RFC 3161 timestamp response DER.",
+      true,
+    );
+  }
+  const first = readDerNode(outer.content, 0);
+  if (!first) {
+    throw new PdfError(
+      "PDF4014_TIMESTAMP_FAILED",
+      "runtime",
+      "Malformed RFC 3161 response.",
+      true,
+    );
+  }
+  // If already ContentInfo (OID 1.2.840.113549.1.7.2 SignedData), return directly
+  if (first.tag === 0x06) {
+    return outer.raw.slice();
+  }
+  // TimeStampResp ::= SEQUENCE { status PKIStatusInfo (SEQUENCE), timeStampToken ContentInfo OPTIONAL }
+  if (first.tag !== 0x30) {
+    throw new PdfError(
+      "PDF4014_TIMESTAMP_FAILED",
+      "runtime",
+      "Unexpected ASN.1 structure in RFC 3161 TimeStampResp.",
+      true,
+    );
+  }
+  const statusInt = readDerNode(first.content, 0);
+  const statusVal =
+    statusInt?.tag === 0x02 ? (statusInt.content[0] ?? 255) : 255;
+  if (statusVal !== 0 && statusVal !== 1) {
+    throw new PdfError(
+      "PDF4014_TIMESTAMP_FAILED",
+      "runtime",
+      `TSA rejected timestamp request with PKIStatus=${statusVal}.`,
+      true,
+    );
+  }
+  const tokenNode = readDerNode(outer.content, first.nextOffset);
+  if (!tokenNode || tokenNode.tag !== 0x30) {
+    throw new PdfError(
+      "PDF4014_TIMESTAMP_FAILED",
+      "runtime",
+      "RFC 3161 TimeStampResp missing timeStampToken ContentInfo.",
+      true,
+    );
+  }
+  return tokenNode.raw.slice();
 }
 
 async function fetchRfc3161Timestamp(
@@ -258,21 +354,31 @@ async function fetchRfc3161Timestamp(
       headers[k] = v;
     }
   }
-  const resp = await fetch(url.toString(), {
-    method: "POST",
-    headers,
-    body: req.buffer,
-    signal: signal ?? null,
-  });
+  let resp: Response;
+  try {
+    resp = await fetch(url.toString(), {
+      method: "POST",
+      headers,
+      body: req.buffer,
+      signal: signal ?? null,
+    });
+  } catch (err) {
+    throw new PdfError(
+      "PDF4014_TIMESTAMP_FAILED",
+      "runtime",
+      `TSA request failed: ${err instanceof Error ? err.message : String(err)}`,
+      true,
+    );
+  }
   if (!resp.ok) {
     throw new PdfError(
-      "PDF4010_SIGNATURE_INVALID",
+      "PDF4014_TIMESTAMP_FAILED",
       "runtime",
       `TSA responded with HTTP ${resp.status}`,
       true,
     );
   }
-  return new Uint8Array(await resp.arrayBuffer());
+  return unwrapRfc3161TimeStampToken(new Uint8Array(await resp.arrayBuffer()));
 }
 
 export async function signPdfCryptographic(
@@ -323,6 +429,7 @@ export async function signPdfCryptographic(
           placeholderBytes: options.placeholderBytes,
           visiblePageIndex: options.visibleSignature?.pageIndex,
           visibleRectPt: options.visibleSignature?.rectPt,
+          visibleLabel: options.visibleSignature?.label,
         },
       },
       2,
@@ -592,6 +699,8 @@ type ExtractedSigRaw = {
     readonly serialDerHex: string;
     readonly spkiDerHex: string;
   } | null;
+  readonly certificateChainDerHex?: readonly string[] | undefined;
+  readonly dssCrlsDerHex?: readonly string[] | undefined;
   readonly reason: string | null;
 };
 
@@ -633,28 +742,33 @@ export async function verifyPdfSignatures(
           })
         : false;
 
-      const valid = raw.digestValid && signatureValid;
-
+      let valid = raw.digestValid && signatureValid;
+      let reason = raw.reason;
       let trustStatus: "trusted" | "untrusted" | "unknown" = "unknown";
       if (!valid) {
         trustStatus = "untrusted";
-      } else if (trustedRoots.length > 0 && raw.signer) {
-        const subtle = globalThis.crypto?.subtle;
-        let matched = false;
-        if (subtle) {
-          for (const root of trustedRoots) {
-            const copy = new Uint8Array(root.length);
-            copy.set(root);
-            const fp = bytesToHex(
-              new Uint8Array(await subtle.digest("SHA-256", copy.buffer)),
-            );
-            if (fp === raw.signer.sha256Fingerprint) {
-              matched = true;
-              break;
-            }
-          }
+      } else if (raw.signer) {
+        const refMs =
+          options?.checkTimestamps && raw.signedAtIso
+            ? Date.parse(raw.signedAtIso)
+            : undefined;
+        const chainOutcome = await verifyX509ChainAndRevocation({
+          chainDerHex: raw.certificateChainDerHex ?? [],
+          trustedRootsDer: trustedRoots,
+          crlsDerHex: raw.dssCrlsDerHex ?? [],
+          signerValidFromIso: raw.signer.validFromIso,
+          signerValidToIso: raw.signer.validToIso,
+          signerSerialHex: raw.signer.serialHex,
+          referenceTimeMs:
+            refMs !== undefined && Number.isFinite(refMs) ? refMs : undefined,
+        });
+        trustStatus = chainOutcome.trustStatus;
+        if (chainOutcome.revoked) {
+          valid = false;
         }
-        trustStatus = matched ? "trusted" : "unknown";
+        if (chainOutcome.reason !== null) {
+          reason = chainOutcome.reason;
+        }
       }
 
       const padesLevel: "B-B" | "B-T" | "B-LT" | "B-LTA" | "unknown" =
@@ -692,7 +806,7 @@ export async function verifyPdfSignatures(
             }
           : null,
         trustStatus,
-        reason: raw.reason,
+        reason,
       });
     }
 

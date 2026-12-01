@@ -21,8 +21,11 @@ import {
   type FormFieldValues,
   type GeneratePdfSpec,
   type PageRangeSpec,
+  type PdfArchivalProfile,
   type PdfDomain,
   type PdfErrorCode,
+  type PdfImageReplacement,
+  type PdfSafetyLimits,
   type PdfSaveMode,
 } from "../types.js";
 import {
@@ -40,9 +43,11 @@ export type PdfToolHost = {
 
 export type PdfToolPolicy = {
   readonly maxPagesPerExtract?: number | undefined;
+  readonly maxPagesPerRender?: number | undefined;
   readonly maxTextChars?: number | undefined;
   readonly maxInlineBase64Bytes?: number | undefined;
   readonly maxInputBytes?: number | undefined;
+  readonly limits?: PdfSafetyLimits | undefined;
 };
 
 export type PdfToolResult =
@@ -116,7 +121,7 @@ function validateSpecUrls(val: unknown): void {
   const rec = val as Record<string, unknown>;
   for (const [k, v] of Object.entries(rec)) {
     if (
-      (k === "href" || k === "url") &&
+      (k === "href" || k === "url" || k === "linkUrl") &&
       typeof v === "string" &&
       !isSafeHttpUrl(v)
     ) {
@@ -130,6 +135,111 @@ function validateSpecUrls(val: unknown): void {
     }
     validateSpecUrls(v);
   }
+}
+
+const TOOL_SCHEMA_MAP = new Map<string, PdfToolDefinition>(
+  PDF_TOOL_DEFINITIONS.map((d) => [d.name, d]),
+);
+
+function validateToolArgsAgainstSchema(
+  toolName: string,
+  args: Record<string, unknown>,
+): void {
+  const def = TOOL_SCHEMA_MAP.get(toolName);
+  if (def === undefined) {
+    return;
+  }
+  const schema = def.inputSchema as {
+    readonly required?: readonly string[] | undefined;
+    readonly properties?: Readonly<Record<string, unknown>> | undefined;
+    readonly additionalProperties?: boolean | undefined;
+  };
+  if (Array.isArray(schema.required)) {
+    for (const reqKey of schema.required) {
+      if (args[reqKey] === undefined) {
+        throw new PdfError(
+          "PDF1006_INVALID_TOOL_ARGS",
+          "runtime",
+          `${toolName} missing required argument "${reqKey}".`,
+          true,
+          { toolName, field: reqKey },
+        );
+      }
+    }
+  }
+  if (
+    schema.additionalProperties === false &&
+    schema.properties !== undefined
+  ) {
+    const allowed = new Set(Object.keys(schema.properties));
+    for (const key of Object.keys(args)) {
+      if (!allowed.has(key)) {
+        throw new PdfError(
+          "PDF1006_INVALID_TOOL_ARGS",
+          "runtime",
+          `${toolName} received unknown argument "${key}".`,
+          true,
+          { toolName, field: key },
+        );
+      }
+    }
+  }
+}
+
+async function resolveImageRefBytes(
+  host: PdfToolHost,
+  ref: unknown,
+  maxInputBytes: number,
+  contextLabel: string,
+): Promise<Uint8Array> {
+  if (typeof ref !== "string" || ref.length === 0) {
+    throw new PdfError(
+      "PDF1006_INVALID_TOOL_ARGS",
+      "runtime",
+      `Invalid imageRef for ${contextLabel}.`,
+      true,
+      { field: contextLabel },
+    );
+  }
+  const imgBytes = await host.getBytes(ref);
+  if (
+    imgBytes.byteLength === 0 ||
+    imgBytes.byteLength > maxInputBytes ||
+    !isValidImageMagic(imgBytes)
+  ) {
+    throw new PdfError(
+      "PDF1006_INVALID_TOOL_ARGS",
+      "runtime",
+      `Invalid or oversized image asset referenced by ${contextLabel}.`,
+      true,
+      { field: contextLabel },
+    );
+  }
+  return imgBytes;
+}
+
+async function resolveImageRefsRecord(
+  host: PdfToolHost,
+  rawImageRefs: unknown,
+  maxInputBytes: number,
+): Promise<Record<string, Uint8Array> | undefined> {
+  if (
+    typeof rawImageRefs !== "object" ||
+    rawImageRefs === null ||
+    Array.isArray(rawImageRefs)
+  ) {
+    return undefined;
+  }
+  const resolved = Object.create(null) as Record<string, Uint8Array>;
+  for (const [assetKey, refVal] of Object.entries(rawImageRefs)) {
+    resolved[assetKey] = await resolveImageRefBytes(
+      host,
+      refVal,
+      maxInputBytes,
+      `imageRefs.${assetKey}`,
+    );
+  }
+  return resolved;
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -186,19 +296,33 @@ export function createPdfToolExecutor(
   policy?: PdfToolPolicy,
 ) {
   const maxPagesPerExtract = policy?.maxPagesPerExtract ?? 10;
+  const maxPagesPerRender = policy?.maxPagesPerRender ?? 5;
   const maxTextChars = policy?.maxTextChars ?? 100_000;
   const maxInlineBase64Bytes = policy?.maxInlineBase64Bytes ?? 262_144;
-  const maxInputBytes = policy?.maxInputBytes ?? 52_428_800;
-  const limits =
-    policy?.maxInputBytes !== undefined
-      ? { maxInputBytes: policy.maxInputBytes }
-      : undefined;
+  const maxInputBytes =
+    policy?.maxInputBytes ?? policy?.limits?.maxInputBytes ?? 52_428_800;
+  const limits: PdfSafetyLimits | undefined =
+    policy?.limits !== undefined
+      ? policy.limits
+      : policy?.maxInputBytes !== undefined
+        ? { maxInputBytes: policy.maxInputBytes }
+        : undefined;
 
   return async function executePdfTool(
     toolName: string,
     rawArgs: unknown,
+    options?: { readonly signal?: AbortSignal | undefined },
   ): Promise<PdfToolResult> {
     try {
+      if (options?.signal?.aborted) {
+        throw new PdfError(
+          "PDF1005_ABORTED",
+          "runtime",
+          `Tool "${toolName}" aborted.`,
+          true,
+          { toolName },
+        );
+      }
       const args = sanitizeNullProto(rawArgs) as Record<string, unknown>;
       if (args === null || typeof args !== "object" || Array.isArray(args)) {
         throw new PdfError(
@@ -208,6 +332,7 @@ export function createPdfToolExecutor(
           true,
         );
       }
+      validateToolArgsAgainstSchema(toolName, args);
 
       switch (toolName) {
         case "pdf_inspect": {
@@ -315,13 +440,28 @@ export function createPdfToolExecutor(
           const reqPages = Array.isArray(args["pages"])
             ? (args["pages"] as number[])
             : undefined;
-          const boundedPages = reqPages?.slice(0, maxPagesPerExtract);
-          const truncated =
-            reqPages !== undefined && reqPages.length > maxPagesPerExtract;
-          const nextPageIndex =
-            truncated && reqPages
+          const insp =
+            reqPages === undefined
+              ? await inspectPdf(bytes, { password, limits })
+              : undefined;
+          const boundedPages =
+            reqPages !== undefined
+              ? reqPages.slice(0, maxPagesPerExtract)
+              : Array.from(
+                  {
+                    length: Math.min(maxPagesPerExtract, insp?.pageCount ?? 0),
+                  },
+                  (_, i) => i,
+                );
+          let truncated =
+            (reqPages !== undefined && reqPages.length > maxPagesPerExtract) ||
+            (insp !== undefined && insp.pageCount > maxPagesPerExtract);
+          let nextPageIndex: number | null =
+            reqPages !== undefined && reqPages.length > maxPagesPerExtract
               ? (reqPages[maxPagesPerExtract] ?? null)
-              : null;
+              : insp !== undefined && insp.pageCount > maxPagesPerExtract
+                ? maxPagesPerExtract
+                : null;
           const fmt = args["format"] as "json" | "markdown" | "csv" | undefined;
           const tables = await extractTables(bytes, {
             password,
@@ -330,16 +470,49 @@ export function createPdfToolExecutor(
             includeMarkdown: fmt === undefined || fmt === "markdown",
             includeCsv: fmt === undefined || fmt === "csv",
           });
-          return { ok: true, data: { tables, truncated, nextPageIndex } };
+          let outTables = tables;
+          if (JSON.stringify(tables).length > maxTextChars) {
+            truncated = true;
+            const kept = [];
+            let charCount = 2;
+            for (const t of tables) {
+              const len = JSON.stringify(t).length + 1;
+              if (kept.length > 0 && charCount + len > maxTextChars) {
+                nextPageIndex = t.pageIndex;
+                break;
+              }
+              kept.push(t);
+              charCount += len;
+            }
+            outTables = kept;
+          }
+          return {
+            ok: true,
+            data: { tables: outTables, truncated, nextPageIndex },
+          };
         }
         case "pdf_search": {
+          const query = String(args["query"] ?? "");
+          if (query.length === 0) {
+            throw new PdfError(
+              "PDF1006_INVALID_TOOL_ARGS",
+              "runtime",
+              "pdf_search requires a non-empty query string.",
+              true,
+              { field: "query" },
+            );
+          }
           const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
           const password =
             typeof args["password"] === "string" ? args["password"] : undefined;
+          const maxMatches =
+            typeof args["maxMatches"] === "number"
+              ? Math.max(1, Math.min(200, Math.floor(args["maxMatches"])))
+              : undefined;
           const matches = await searchText(bytes, {
             password,
             limits,
-            query: String(args["query"] ?? ""),
+            query,
             pages: Array.isArray(args["pages"])
               ? (args["pages"] as number[])
               : undefined,
@@ -351,10 +524,7 @@ export function createPdfToolExecutor(
               typeof args["diacriticInsensitive"] === "boolean"
                 ? args["diacriticInsensitive"]
                 : undefined,
-            maxMatches:
-              typeof args["maxMatches"] === "number"
-                ? args["maxMatches"]
-                : undefined,
+            maxMatches,
           });
           return { ok: true, data: { matches } };
         }
@@ -362,11 +532,11 @@ export function createPdfToolExecutor(
           const pages = Array.isArray(args["pages"])
             ? (args["pages"] as number[])
             : [];
-          if (pages.length < 1 || pages.length > 5) {
+          if (pages.length < 1 || pages.length > maxPagesPerRender) {
             throw new PdfError(
               "PDF1006_INVALID_TOOL_ARGS",
               "runtime",
-              "pdf_render_pages requires 1 to 5 page indices.",
+              `pdf_render_pages requires 1 to ${maxPagesPerRender} page indices.`,
               true,
             );
           }
@@ -375,10 +545,14 @@ export function createPdfToolExecutor(
             typeof args["password"] === "string" ? args["password"] : undefined;
           const format =
             (args["format"] as "webp" | "jpeg" | "png" | undefined) ?? "webp";
-          const maxDimension =
+          const rawDim =
             typeof args["maxDimension"] === "number"
               ? args["maxDimension"]
               : 1024;
+          const maxDimension = Math.max(
+            256,
+            Math.min(2048, Math.floor(rawDim)),
+          );
           const includeBase64 = args["includeBase64"] === true;
 
           const hiddenLayerIds = Array.isArray(args["hiddenLayerIds"])
@@ -508,6 +682,37 @@ export function createPdfToolExecutor(
           try {
             const insp = await doc.inspect();
             const saveMode = args["saveMode"] as PdfSaveMode | undefined;
+            const rawImgRepl = Array.isArray(args["imageReplacements"])
+              ? (args["imageReplacements"] as readonly Record<
+                  string,
+                  unknown
+                >[])
+              : undefined;
+            let imageReplacements: PdfImageReplacement[] | undefined;
+            if (rawImgRepl !== undefined) {
+              imageReplacements = [];
+              for (const item of rawImgRepl) {
+                if (
+                  item["imageBytes"] === undefined &&
+                  typeof item["imageRef"] === "string"
+                ) {
+                  const imgBytes = await resolveImageRefBytes(
+                    host,
+                    item["imageRef"],
+                    maxInputBytes,
+                    "imageReplacements",
+                  );
+                  imageReplacements.push({
+                    ...(item as Omit<PdfImageReplacement, "imageBytes">),
+                    imageBytes: imgBytes,
+                  });
+                } else {
+                  imageReplacements.push(
+                    item as unknown as PdfImageReplacement,
+                  );
+                }
+              }
+            }
             const outBytes = await doc.applyEditsAndExport({
               annotations: args[
                 "annotations"
@@ -515,6 +720,7 @@ export function createPdfToolExecutor(
               deleteAnnotationIds: args[
                 "deleteAnnotationIds"
               ] as ApplyEditsOptions["deleteAnnotationIds"],
+              imageReplacements,
               formValues: args["formValues"] as FormFieldValues | undefined,
               metadata: args["metadata"] as ApplyEditsOptions["metadata"],
               redactions: args["redactions"] as ApplyEditsOptions["redactions"],
@@ -561,6 +767,11 @@ export function createPdfToolExecutor(
               true,
             );
           }
+          const resolvedAssets = await resolveImageRefsRecord(
+            host,
+            args["imageRefs"],
+            maxInputBytes,
+          );
           const { convertHtmlToPdfWithReport } =
             await import("../html/index.js");
           const result = await convertHtmlToPdfWithReport(html, {
@@ -577,6 +788,10 @@ export function createPdfToolExecutor(
                 : undefined,
             baseCss:
               typeof args["baseCss"] === "string" ? args["baseCss"] : undefined,
+            assets: resolvedAssets,
+            archivalProfile:
+              args["archivalProfile"] === "PDF/A-2b" ? "PDF/A-2b" : undefined,
+            limits,
           });
           const outputRef = await host.putBytes(
             result.pdfBytes,
@@ -607,8 +822,36 @@ export function createPdfToolExecutor(
             );
           }
           validateSpecUrls(spec);
-          const outBytes = await generatePdf(spec);
-          const insp = await inspectPdf(outBytes);
+          const resolvedBlocks = [];
+          for (const block of spec.blocks) {
+            const b = block as Record<string, unknown>;
+            if (
+              b["kind"] === "image" &&
+              b["bytes"] === undefined &&
+              typeof b["imageRef"] === "string"
+            ) {
+              const imgBytes = await resolveImageRefBytes(
+                host,
+                b["imageRef"],
+                maxInputBytes,
+                "spec.blocks[].imageRef",
+              );
+              resolvedBlocks.push({
+                ...b,
+                bytes: imgBytes,
+              });
+            } else {
+              resolvedBlocks.push(block);
+            }
+          }
+          const outBytes = await generatePdf(
+            {
+              ...spec,
+              blocks: resolvedBlocks as GeneratePdfSpec["blocks"],
+            },
+            { limits },
+          );
+          const insp = await inspectPdf(outBytes, { limits });
           const outputRef = await host.putBytes(outBytes, "application/pdf");
           return {
             ok: true,
@@ -638,7 +881,7 @@ export function createPdfToolExecutor(
                 : undefined,
             maxChanges:
               typeof args["maxChanges"] === "number"
-                ? args["maxChanges"]
+                ? Math.max(1, Math.min(500, Math.floor(args["maxChanges"])))
                 : undefined,
             limits,
           });
@@ -658,7 +901,7 @@ export function createPdfToolExecutor(
                 : undefined,
             targetDpi:
               typeof args["targetDpi"] === "number"
-                ? args["targetDpi"]
+                ? Math.max(36, Math.min(600, args["targetDpi"]))
                 : undefined,
             allowInvalidateSignatures:
               typeof args["allowInvalidateSignatures"] === "boolean"
@@ -683,40 +926,61 @@ export function createPdfToolExecutor(
         case "pdf_verify_signatures": {
           const { verifyPdfSignatures } = await import("../sign/index.js");
           const fileRef = String(args["fileRef"] ?? "");
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
           const bytes = await host.getBytes(fileRef);
-          const report = await verifyPdfSignatures(bytes, { limits });
+          const report = await verifyPdfSignatures(bytes, { password, limits });
           return {
             ok: true,
             data: report,
           };
         }
         case "pdf_embed_ocr": {
+          const ocrPages = Array.isArray(args["pages"])
+            ? (args["pages"] as Parameters<
+                typeof embedOcrTextLayer
+              >[1]["pages"])
+            : [];
+          if (ocrPages.length < 1 || ocrPages.length > 50) {
+            throw new PdfError(
+              "PDF1006_INVALID_TOOL_ARGS",
+              "runtime",
+              "pdf_embed_ocr requires 1 to 50 pages.",
+              true,
+              { field: "pages" },
+            );
+          }
           const fileRef = String(args["fileRef"] ?? "");
           const bytes = await host.getBytes(fileRef);
+          const overwriteExisting =
+            typeof args["overwriteExisting"] === "boolean"
+              ? args["overwriteExisting"]
+              : typeof args["skipPagesWithExistingText"] === "boolean"
+                ? !args["skipPagesWithExistingText"]
+                : undefined;
           const outBytes = await embedOcrTextLayer(bytes, {
-            pages: args["pages"] as Parameters<
-              typeof embedOcrTextLayer
-            >[1]["pages"],
-            overwriteExisting:
-              typeof args["overwriteExisting"] === "boolean"
-                ? args["overwriteExisting"]
-                : undefined,
+            pages: ocrPages,
+            overwriteExisting,
             limits,
           });
+          const insp = await inspectPdf(outBytes, { limits });
           const outputRef = await host.putBytes(outBytes, "application/pdf");
           return {
             ok: true,
             data: {
               outputRef,
+              pageCount: insp.pageCount,
               byteLength: outBytes.byteLength,
             },
           };
         }
         case "pdf_validate_archival": {
           const fileRef = String(args["fileRef"] ?? "");
+          const profile: PdfArchivalProfile =
+            args["profile"] === "PDF/A-2b" ? "PDF/A-2b" : "PDF/A-2b";
           const bytes = await host.getBytes(fileRef);
           if (args["convert"] === true) {
-            const converted = await convertToPdfA(bytes, { limits });
+            const converted = await convertToPdfA(bytes, { profile, limits });
             const outputRef = await host.putBytes(
               converted.pdfBytes,
               "application/pdf",
@@ -725,11 +989,12 @@ export function createPdfToolExecutor(
               ok: true,
               data: {
                 outputRef,
+                byteLength: converted.pdfBytes.byteLength,
                 report: converted.report,
               },
             };
           }
-          const report = await validatePdfArchival(bytes, { limits });
+          const report = await validatePdfArchival(bytes, { profile, limits });
           return {
             ok: true,
             data: report,
@@ -741,9 +1006,10 @@ export function createPdfToolExecutor(
             typeof args["password"] === "string" ? args["password"] : undefined;
           const doc = await openPdf(bytes, { password, limits });
           try {
-            const reqPages = Array.isArray(args["pages"])
-              ? (args["pages"] as number[]).slice(0, maxPagesPerExtract)
+            const rawPages = Array.isArray(args["pages"])
+              ? (args["pages"] as number[])
               : undefined;
+            const reqPages = rawPages?.slice(0, maxPagesPerExtract);
             const startPage =
               typeof args["startPage"] === "number"
                 ? Math.max(0, Math.floor(args["startPage"]))
@@ -805,7 +1071,13 @@ export function createPdfToolExecutor(
             const lastRenderedPage =
               res.pages[res.pages.length - 1]?.pageIndex ?? startPage;
             const pagesTruncated =
-              reqPages === undefined && lastRenderedPage + 1 < doc.pageCount;
+              (rawPages !== undefined &&
+                rawPages.length > maxPagesPerExtract) ||
+              (reqPages === undefined && lastRenderedPage + 1 < doc.pageCount);
+            const nextFromPages =
+              rawPages !== undefined && rawPages.length > maxPagesPerExtract
+                ? (rawPages[maxPagesPerExtract] ?? null)
+                : lastRenderedPage + 1;
             return {
               ok: true,
               data: {
@@ -816,9 +1088,7 @@ export function createPdfToolExecutor(
                 warnings: res.warnings,
                 truncated: charsTruncated || pagesTruncated,
                 nextPageIndex:
-                  charsTruncated || pagesTruncated
-                    ? lastRenderedPage + 1
-                    : null,
+                  charsTruncated || pagesTruncated ? nextFromPages : null,
               },
             };
           } finally {
@@ -831,9 +1101,10 @@ export function createPdfToolExecutor(
             typeof args["password"] === "string" ? args["password"] : undefined;
           const doc = await openPdf(bytes, { password, limits });
           try {
-            const reqPages = Array.isArray(args["pages"])
-              ? (args["pages"] as number[]).slice(0, maxPagesPerExtract)
+            const rawPages = Array.isArray(args["pages"])
+              ? (args["pages"] as number[])
               : undefined;
+            const reqPages = rawPages?.slice(0, maxPagesPerExtract);
             const startPage =
               typeof args["startPage"] === "number"
                 ? Math.max(0, Math.floor(args["startPage"]))
@@ -899,7 +1170,13 @@ export function createPdfToolExecutor(
             const lastRenderedPage =
               res.pages[res.pages.length - 1]?.pageIndex ?? startPage;
             const pagesTruncated =
-              reqPages === undefined && lastRenderedPage + 1 < doc.pageCount;
+              (rawPages !== undefined &&
+                rawPages.length > maxPagesPerExtract) ||
+              (reqPages === undefined && lastRenderedPage + 1 < doc.pageCount);
+            const nextFromPages =
+              rawPages !== undefined && rawPages.length > maxPagesPerExtract
+                ? (rawPages[maxPagesPerExtract] ?? null)
+                : lastRenderedPage + 1;
             return {
               ok: true,
               data: {
@@ -915,7 +1192,7 @@ export function createPdfToolExecutor(
                 warnings: res.warnings,
                 truncated: oversized || pagesTruncated,
                 nextPageIndex:
-                  oversized || pagesTruncated ? lastRenderedPage + 1 : null,
+                  oversized || pagesTruncated ? nextFromPages : null,
               },
             };
           } finally {
@@ -928,9 +1205,10 @@ export function createPdfToolExecutor(
             typeof args["password"] === "string" ? args["password"] : undefined;
           const doc = await openPdf(bytes, { password, limits });
           try {
-            const reqPages = Array.isArray(args["pages"])
-              ? (args["pages"] as number[]).slice(0, maxPagesPerExtract)
+            const rawPages = Array.isArray(args["pages"])
+              ? (args["pages"] as number[])
               : undefined;
+            const reqPages = rawPages?.slice(0, maxPagesPerExtract);
             const startPage =
               typeof args["startPage"] === "number"
                 ? Math.max(0, Math.floor(args["startPage"]))
@@ -1003,7 +1281,13 @@ export function createPdfToolExecutor(
             const lastRenderedPage =
               res.pages[res.pages.length - 1]?.pageIndex ?? startPage;
             const pagesTruncated =
-              reqPages === undefined && lastRenderedPage + 1 < doc.pageCount;
+              (rawPages !== undefined &&
+                rawPages.length > maxPagesPerExtract) ||
+              (reqPages === undefined && lastRenderedPage + 1 < doc.pageCount);
+            const nextFromPages =
+              rawPages !== undefined && rawPages.length > maxPagesPerExtract
+                ? (rawPages[maxPagesPerExtract] ?? null)
+                : lastRenderedPage + 1;
             return {
               ok: true,
               data: {
@@ -1020,7 +1304,7 @@ export function createPdfToolExecutor(
                 isBestEffortReflow: res.isBestEffortReflow,
                 truncated: oversized || pagesTruncated,
                 nextPageIndex:
-                  oversized || pagesTruncated ? lastRenderedPage + 1 : null,
+                  oversized || pagesTruncated ? nextFromPages : null,
               },
             };
           } finally {
@@ -1037,41 +1321,11 @@ export function createPdfToolExecutor(
               true,
             );
           }
-          let resolvedAssets: Record<string, Uint8Array> | undefined;
-          const rawImageRefs = args["imageRefs"];
-          if (
-            typeof rawImageRefs === "object" &&
-            rawImageRefs !== null &&
-            !Array.isArray(rawImageRefs)
-          ) {
-            resolvedAssets = {};
-            for (const [assetKey, refVal] of Object.entries(rawImageRefs)) {
-              if (typeof refVal !== "string" || refVal.length === 0) {
-                throw new PdfError(
-                  "PDF1006_INVALID_TOOL_ARGS",
-                  "runtime",
-                  `Invalid imageRef for asset "${assetKey}".`,
-                  true,
-                  { field: "imageRefs", assetKey },
-                );
-              }
-              const imgBytes = await host.getBytes(refVal);
-              if (
-                imgBytes.byteLength === 0 ||
-                imgBytes.byteLength > maxInputBytes ||
-                !isValidImageMagic(imgBytes)
-              ) {
-                throw new PdfError(
-                  "PDF1006_INVALID_TOOL_ARGS",
-                  "runtime",
-                  `Invalid or oversized image asset "${assetKey}" referenced by imageRefs.`,
-                  true,
-                  { field: "imageRefs", assetKey },
-                );
-              }
-              resolvedAssets[assetKey] = imgBytes;
-            }
-          }
+          const resolvedAssets = await resolveImageRefsRecord(
+            host,
+            args["imageRefs"],
+            maxInputBytes,
+          );
           const { convertLatexToPdfWithReport } =
             await import("../latex/index.js");
           const result = await convertLatexToPdfWithReport(latex, {
@@ -1194,8 +1448,7 @@ const READ_ONLY_TOOLS = new Set([
   "pdf_to_markdown",
   "pdf_to_html",
   "pdf_to_latex",
-  "pdf_get_fields",
-  "pdf_get_annotations",
+  "pdf_get_form_fields",
   "pdf_render_pages",
   "pdf_diff",
   "pdf_verify_signatures",

@@ -9,12 +9,16 @@ import {
 import { Slot } from "./as-child.js";
 import { usePdfContext } from "./context.js";
 
-export type PdfSearchProps = HTMLAttributes<HTMLDivElement> & {
+export type PdfSearchBarProps = HTMLAttributes<HTMLDivElement> & {
   readonly asChild?: boolean | undefined;
   readonly children?: ReactNode | undefined;
 };
 
-export function PdfSearch({ asChild, children, ...rest }: PdfSearchProps) {
+export function PdfSearchBar({
+  asChild,
+  children,
+  ...rest
+}: PdfSearchBarProps) {
   const { controller } = usePdfContext();
   const state = useSyncExternalStore(
     controller.store.subscribe,
@@ -27,7 +31,7 @@ export function PdfSearch({ asChild, children, ...rest }: PdfSearchProps) {
       {...rest}
       asChild={asChild}
       defaultTag="div"
-      data-slot="pdf-search"
+      data-slot="pdf-search-bar"
       data-hit-count={state.searchHits.length}
       data-active-hit={state.activeHitIndex}
       slotRole="search"

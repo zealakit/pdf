@@ -1,29 +1,50 @@
-import {
-  dispatchWorkerOp,
-  serializeWorkerError,
-  type WorkerRequest,
-} from "./index.js";
+import { PdfError } from "../types.js";
+import { dispatchWorkerOp } from "./index.js";
 
-type WorkerSelfScope = {
-  onmessage: ((ev: MessageEvent<WorkerRequest>) => void) | null;
-  postMessage: (msg: unknown, transfer?: Transferable[]) => void;
+type WorkerMsg = {
+  readonly id: number;
+  readonly op: string;
+  readonly payload: unknown;
 };
 
-const scope = globalThis as unknown as WorkerSelfScope;
+type WorkerScope = {
+  onmessage?: ((ev: MessageEvent<WorkerMsg>) => void) | null | undefined;
+  postMessage?: (msg: unknown) => void;
+};
+
+const scope = globalThis as unknown as WorkerScope;
 
 if (typeof scope.postMessage === "function") {
-  scope.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
+  scope.onmessage = async (ev: MessageEvent<WorkerMsg>): Promise<void> => {
     const { id, op, payload } = ev.data;
     try {
       const result = await dispatchWorkerOp(op, payload);
-      if (result instanceof Uint8Array) {
-        const copy = new Uint8Array(result);
-        scope.postMessage({ id, ok: true, result: copy }, [copy.buffer]);
-      } else {
-        scope.postMessage({ id, ok: true, result });
-      }
+      scope.postMessage?.({ id, ok: true, result });
     } catch (err) {
-      scope.postMessage({ id, ok: false, error: serializeWorkerError(err) });
+      if (err instanceof PdfError) {
+        scope.postMessage?.({
+          id,
+          ok: false,
+          error: {
+            code: err.code,
+            domain: err.domain,
+            message: err.message,
+            recoverable: err.recoverable,
+            details: err.details,
+          },
+        });
+      } else {
+        scope.postMessage?.({
+          id,
+          ok: false,
+          error: {
+            code: "PDF1004_WASM_TRAP",
+            domain: "runtime",
+            message: err instanceof Error ? err.message : String(err),
+            recoverable: false,
+          },
+        });
+      }
     }
   };
 }

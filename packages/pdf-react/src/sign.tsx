@@ -1,46 +1,29 @@
 "use client";
 
-import {
-  useMemo,
-  useSyncExternalStore,
-  type HTMLAttributes,
-  type ReactNode,
-} from "react";
-import {
-  createPdfEditorExtensions,
-  type PdfEditorExtensions,
-} from "@zealakit/pdf-ui-core/extensions";
+import type { HTMLAttributes, ReactNode } from "react";
+import type { PdfSignatureVerificationItem } from "@zealakit/pdf/sign";
 
 import { Slot } from "./as-child.js";
 
-export type PdfSignaturePadProps = HTMLAttributes<HTMLDivElement> & {
+export type PdfSignatureLayerProps = HTMLAttributes<HTMLDivElement> & {
   readonly asChild?: boolean | undefined;
-  readonly extensions?: PdfEditorExtensions | undefined;
+  readonly signatures?: readonly PdfSignatureVerificationItem[] | undefined;
   readonly children?: ReactNode | undefined;
 };
 
-export function PdfSignaturePad({
+export function PdfSignatureLayer({
   asChild,
-  extensions: externalExt,
+  signatures = [],
   children,
   ...rest
-}: PdfSignaturePadProps) {
-  const ext = useMemo(
-    () => externalExt ?? createPdfEditorExtensions(),
-    [externalExt],
-  );
-  const state = useSyncExternalStore(
-    ext.store.subscribe,
-    ext.store.getSnapshot,
-    ext.store.getSnapshot,
-  );
+}: PdfSignatureLayerProps) {
   return (
     <Slot
       {...rest}
       asChild={asChild}
       defaultTag="div"
-      data-slot="pdf-signature-pad"
-      data-signature-count={state.signatures.length}
+      data-slot="pdf-signature-layer"
+      data-signature-count={signatures.length}
     >
       {children}
     </Slot>

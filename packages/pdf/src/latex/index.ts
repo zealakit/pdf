@@ -1,4 +1,5 @@
 import { convertToPdfA, openPdf } from "../api.js";
+import { isBlockedPrivateHost } from "../net-safety.js";
 import {
   PdfError,
   type FontLoader,
@@ -255,10 +256,12 @@ function classifyAssetTarget(
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:|^\/\//.test(trimmed)) {
     try {
       const parsed = new URL(trimmed);
+      if (parsed.protocol === "data:") {
+        return "safe-url";
+      }
       if (
-        parsed.protocol === "https:" ||
-        parsed.protocol === "http:" ||
-        parsed.protocol === "data:"
+        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        !isBlockedPrivateHost(parsed.hostname)
       ) {
         return "safe-url";
       }
@@ -356,11 +359,9 @@ async function resolveLatexAssets(
         throw new Error("missing_asset");
       }
 
-      if (
-        loaded !== undefined &&
-        loaded.byteLength > 0 &&
-        loaded.byteLength <= MAX_LATEX_ASSET_BYTES
-      ) {
+      if (loaded !== undefined && loaded.byteLength > MAX_LATEX_ASSET_BYTES) {
+        throw new Error("asset_too_large");
+      } else if (loaded !== undefined && loaded.byteLength > 0) {
         resolvedImages[target] = Array.from(loaded);
       } else if (loaded !== undefined && loaded.byteLength === 0) {
         throw new Error("empty_asset");
@@ -481,7 +482,7 @@ export async function convertLatexToPdfWithReport(
   if (typeof latex !== "string") {
     throw new PdfError(
       "PDF4017_LATEX_SYNTAX_ERROR",
-      "manipulate",
+      "parse",
       "LaTeX input must be a string.",
       true,
       { field: "latex" },

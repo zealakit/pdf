@@ -156,6 +156,7 @@ fn ec_pdf_42_43_tables_masked_once_and_repeating_headers_stripped() {
         title: Some("Report".to_string()),
         metadata: None,
         resolved_images: None,
+        on_asset_error: None,
     })
     .expect("html to pdf");
 

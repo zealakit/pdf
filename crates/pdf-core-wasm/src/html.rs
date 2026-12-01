@@ -39,6 +39,7 @@ pub struct HtmlConvertInput {
     pub title: Option<String>,
     pub metadata: Option<MetadataPatchInput>,
     pub resolved_images: Option<BTreeMap<String, Vec<u8>>>,
+    pub on_asset_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -416,7 +417,7 @@ fn collect_inline_runs(
                     italic: if inherited_italic { Some(true) } else { None },
                     underline: if inherited_underline { Some(true) } else { None },
                     strikeout: None,
-                    code: if tag == "code" { Some(true) } else { None },
+                    code: None,
                     font_size_pt: inherited_fs,
                     color: inherited_color,
                     background_color: None,
@@ -548,6 +549,7 @@ fn strip_html_tags(raw: &str) -> String {
 fn map_node_to_blocks(
     node: &PdfStyledNodeInput,
     resolved_images: &BTreeMap<String, Vec<u8>>,
+    on_asset_error: Option<&str>,
     seen_css: &mut BTreeSet<String>,
     warnings: &mut Vec<PaginationWarning>,
     out: &mut Vec<PdfBlockInput>,
@@ -699,21 +701,31 @@ fn map_node_to_blocks(
                 .cloned()
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "Image".to_string());
-            let src_bytes = node
+            let src_attr = node
                 .attrs
                 .as_ref()
                 .and_then(|a| a.get("src"))
-                .and_then(|src| resolved_images.get(src))
-                .cloned();
-            out.push(PdfBlockInput::Image {
-                bytes: src_bytes,
-                bytes_offset: 0,
-                bytes_len: 1,
-                width_pt: w,
-                height_pt: h,
-                alt_text: Some(alt),
-                pagination: policy,
-            });
+                .cloned()
+                .unwrap_or_default();
+            let src_bytes = resolved_images.get(&src_attr).cloned();
+            if src_bytes.is_some() || on_asset_error != Some("omit") {
+                if src_bytes.is_none() {
+                    warnings.push(PaginationWarning {
+                        code: "asset-placeholder-used".to_string(),
+                        message: format!("Image asset '{src_attr}' not resolved; rendered placeholder."),
+                        target: Some(src_attr),
+                    });
+                }
+                out.push(PdfBlockInput::Image {
+                    bytes_len: src_bytes.as_ref().map(|b| b.len()).unwrap_or(0),
+                    bytes: src_bytes,
+                    bytes_offset: 0,
+                    width_pt: w,
+                    height_pt: h,
+                    alt_text: Some(alt),
+                    pagination: policy,
+                });
+            }
         }
         "table" => {
             let mut headers: Vec<String> = Vec::new();
@@ -883,17 +895,27 @@ fn map_node_to_blocks(
                 let mut inner_blocks = Vec::new();
                 if let Some(ref children) = node.children {
                     for c in children {
-                        map_node_to_blocks(c, resolved_images, seen_css, warnings, &mut inner_blocks);
+                        map_node_to_blocks(
+                            c,
+                            resolved_images,
+                            on_asset_error,
+                            seen_css,
+                            warnings,
+                            &mut inner_blocks,
+                        );
                     }
                 }
                 if !inner_blocks.is_empty() {
                     out.push(PdfBlockInput::Box {
                         padding_pt: parse_px_or_pt(st.get("padding").map(String::as_str)),
-                        border_width_pt: if st.contains_key("border") || st.contains_key("border-width") {
-                            Some(1.0)
-                        } else {
-                            Some(0.0)
-                        },
+                        border_width_pt: parse_px_or_pt(st.get("border-width").map(String::as_str))
+                            .or_else(|| {
+                                if st.contains_key("border") {
+                                    Some(1.0)
+                                } else {
+                                    Some(0.0)
+                                }
+                            }),
                         border_color: st.get("border-color").cloned(),
                         border_radius_pt: parse_px_or_pt(st.get("border-radius").map(String::as_str)),
                         background_color: st.get("background-color").cloned(),
@@ -903,7 +925,7 @@ fn map_node_to_blocks(
                 }
             } else if let Some(ref children) = node.children {
                 for c in children {
-                    map_node_to_blocks(c, resolved_images, seen_css, warnings, out);
+                    map_node_to_blocks(c, resolved_images, on_asset_error, seen_css, warnings, out);
                 }
             }
         }
@@ -950,6 +972,7 @@ pub fn convert_html_to_pdf(
     map_node_to_blocks(
         &root_node,
         resolved_images,
+        input.on_asset_error.as_deref(),
         &mut seen_css,
         &mut warnings,
         &mut blocks,

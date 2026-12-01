@@ -8,7 +8,7 @@ use pdf_core_wasm::parser::{
     decode_pdf_text_string, decode_stream_bounded, Lexer, PdfBox, PdfDict, PdfDocumentModel,
     PdfObject,
 };
-use pdf_core_wasm::ResolvedLimits;
+use pdf_core_wasm::{OpenOptions, OpenSafetyLimits, ResolvedLimits};
 use serde::{Deserialize, Serialize};
 use tiny_skia::{
     Color, FillRule, FilterQuality, IntSize, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke,
@@ -33,6 +33,7 @@ pub struct RenderOpts {
     pub clip_rect_pt: Option<PdfRectPt>,
     pub hidden_layer_ids: Option<Vec<String>>,
     pub visible_layer_ids: Option<Vec<String>>,
+    pub limits: Option<OpenSafetyLimits>,
 }
 
 #[derive(Debug, Serialize)]
@@ -597,7 +598,17 @@ pub fn render_pdf_page(
     page_index: usize,
     opts: &RenderOpts,
 ) -> Result<(Vec<u8>, RenderMeta), PdfWasmError> {
-    let limits = ResolvedLimits::default();
+    let limits = ResolvedLimits::from(&OpenOptions {
+        password: opts.password.clone(),
+        allow_encrypted_inspect: None,
+        limits: opts.limits.as_ref().map(|l| OpenSafetyLimits {
+            max_input_bytes: l.max_input_bytes,
+            max_page_count: l.max_page_count,
+            max_stream_bytes: l.max_stream_bytes,
+            max_total_decompressed_bytes: l.max_total_decompressed_bytes,
+            max_object_depth: l.max_object_depth,
+        }),
+    });
     let (doc, sec) =
         pdf_core_wasm::parser::parse_pdf_document(pdf_bytes, opts.password.as_deref(), &limits)?;
     if page_index >= doc.pages.len() {
@@ -649,12 +660,28 @@ pub fn render_pdf_page(
         .ok_or_else(|| PdfWasmError::render_failed(page_index, "Pixmap allocation failed"))?;
     pixmap.fill(parse_bg_color(opts.background.as_deref()));
 
-    // Transform PDF user space (origin bottom-left) -> top-left pixel space
-    let xform = Transform::from_translate(
-        -target_rect.x as f32,
-        -(target_rect.y + target_rect.height) as f32,
-    )
-    .post_scale(px_scale as f32, -(px_scale as f32));
+    // Transform PDF user space (origin bottom-left) -> top-left pixel space, honoring page /Rotate
+    let s = px_scale as f32;
+    let vx = visible_box.x as f32;
+    let vy = visible_box.y as f32;
+    let vw = visible_box.width as f32;
+    let vh = visible_box.height as f32;
+    let cx = (target_rect.x - visible_box.x) as f32;
+    let cy = (target_rect.y - visible_box.y) as f32;
+    let ch = target_rect.height as f32;
+    let xform = match page.rotation {
+        90 => Transform::from_row(0.0, s, s, 0.0, (-vy - cx) * s, (-vx - cy) * s),
+        180 => Transform::from_row(-s, 0.0, 0.0, s, (vx + vw - cx) * s, (-vy - cy) * s),
+        270 => Transform::from_row(0.0, -s, -s, 0.0, (vy + vh - cx) * s, (vx + vw - cy) * s),
+        _ => Transform::from_row(
+            s,
+            0.0,
+            0.0,
+            -s,
+            (-vx - cx) * s,
+            (vy + cy + ch) * s,
+        ),
+    };
 
     let hidden_oc_keys = resolve_hidden_oc_keys_for_page(
         &doc,

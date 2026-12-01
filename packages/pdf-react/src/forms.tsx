@@ -1,46 +1,29 @@
 "use client";
 
-import {
-  useMemo,
-  useSyncExternalStore,
-  type HTMLAttributes,
-  type ReactNode,
-} from "react";
-import {
-  createPdfEditorExtensions,
-  type PdfEditorExtensions,
-} from "@zealakit/pdf-ui-core/extensions";
+import type { HTMLAttributes, ReactNode } from "react";
+import type { AcroFormField } from "@zealakit/pdf";
 
 import { Slot } from "./as-child.js";
 
-export type PdfFormOverlayProps = HTMLAttributes<HTMLDivElement> & {
+export type PdfFormLayerProps = HTMLAttributes<HTMLDivElement> & {
   readonly asChild?: boolean | undefined;
-  readonly extensions?: PdfEditorExtensions | undefined;
+  readonly fields?: readonly AcroFormField[] | undefined;
   readonly children?: ReactNode | undefined;
 };
 
-export function PdfFormOverlay({
+export function PdfFormLayer({
   asChild,
-  extensions: externalExt,
+  fields = [],
   children,
   ...rest
-}: PdfFormOverlayProps) {
-  const ext = useMemo(
-    () => externalExt ?? createPdfEditorExtensions(),
-    [externalExt],
-  );
-  const state = useSyncExternalStore(
-    ext.store.subscribe,
-    ext.store.getSnapshot,
-    ext.store.getSnapshot,
-  );
+}: PdfFormLayerProps) {
   return (
     <Slot
       {...rest}
       asChild={asChild}
       defaultTag="div"
-      data-slot="pdf-form-overlay"
-      data-field-count={Object.keys(state.formValues).length}
+      data-slot="pdf-form-layer"
+      data-field-count={fields.length}
     >
       {children}
     </Slot>

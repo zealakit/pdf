@@ -62,7 +62,7 @@ describe("@zealakit/pdf-react Phase 5 ./diff & ./layers", () => {
     );
     assert.ok(layerBtn);
     assert.equal(layerBtn.getAttribute("data-layer-id"), "ocg_1_0");
-    assert.equal(layerBtn.getAttribute("data-layer-visible"), "true");
+    assert.equal(layerBtn.getAttribute("data-visible"), "true");
     layerBtn.click();
     assert.deepEqual(toggled, ["ocg_1_0:false"]);
 

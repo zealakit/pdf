@@ -23,7 +23,7 @@ export function attachPdfLayers(
     item.type = "button";
     item.setAttribute("data-slot", "pdf-layer-item");
     item.setAttribute("data-layer-id", layer.id);
-    item.setAttribute("data-layer-visible", String(visible));
+    item.setAttribute("data-visible", String(visible));
     item.setAttribute("aria-pressed", String(visible));
     item.disabled = layer.locked;
     item.textContent = layer.name;

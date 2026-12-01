@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const coreDist = path.join(root, "packages", "ui-core", "dist");
-const SPECIFIER_RE = /(["'])@zealakit\/pdf-ui-core(?:\/(view|extensions))?\1/g;
+const SPECIFIER_RE = /(["'])@zealakit\/pdf-ui-core(?:\/(view))?\1/g;
 
 function rewrite(dir, vendorPath) {
   for (const entry of readdirSync(dir)) {
@@ -30,9 +30,7 @@ function rewrite(dir, vendorPath) {
       const targetFile =
         sub === "view"
           ? path.join(vendorPath, "controllers", "viewer-controller.js")
-          : sub === "extensions"
-            ? path.join(vendorPath, "controllers", "editor-extensions.js")
-            : path.join(vendorPath, "index.js");
+          : path.join(vendorPath, "index.js");
       const rel = path
         .relative(path.dirname(full), targetFile)
         .split(path.sep)
@@ -47,7 +45,12 @@ function vendorInto(targetRel) {
   const adapterDist = path.join(root, targetRel, "dist");
   if (!existsSync(adapterDist)) return false;
   const vendorPath = path.join(adapterDist, "vendor", "ui-core");
-  rmSync(path.join(adapterDist, "vendor"), { recursive: true, force: true });
+  rmSync(path.join(adapterDist, "vendor"), {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
   cpSync(coreDist, vendorPath, { recursive: true });
   rewrite(adapterDist, vendorPath);
   console.log(`vendor-core: vendored ${path.relative(root, vendorPath)}`);

@@ -7,6 +7,7 @@ import {
   callCoreDocTimestampFinalize,
   callCoreEmbedPdfPages,
   callCoreGenerateBytes,
+  callCoreGenerateWithMeta,
   callCoreGetPageBoxes,
   callCoreHandleJson,
   callCoreHandleOptsBytes,
@@ -147,6 +148,8 @@ export async function dispatchWorkerOp(
       );
     case "generate":
       return callCoreGenerateBytes(p["spec"]);
+    case "generateWithMeta":
+      return callCoreGenerateWithMeta(p["spec"]);
     case "convertHtml":
       return callCoreConvertHtml(p["spec"]);
     case "convertLatex":

@@ -61,7 +61,7 @@ fn escape_md_inline(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
         match ch {
-            '\\' | '`' => {
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' => {
                 out.push('\\');
                 out.push(ch);
             }
@@ -126,7 +126,12 @@ fn render_inline_runs_md(runs: &[ExportRun]) -> String {
         }
         if let Some(ref href) = r.link_href {
             if is_safe_export_url(href) {
-                inner = format!("[{inner}]({href})");
+                let escaped_inner = inner.replace(']', "\\]");
+                let escaped_href = href
+                    .replace('(', "%28")
+                    .replace(')', "%29")
+                    .replace(' ', "%20");
+                inner = format!("[{escaped_inner}]({escaped_href})");
             }
         }
         out.push_str(lead);

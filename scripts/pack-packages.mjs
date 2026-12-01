@@ -59,7 +59,11 @@ for (const file of readdirSync(output).filter((n) => n.endsWith(".tgz"))) {
         "--pack-destination",
         output,
       ],
-      { cwd: root, encoding: "utf8" },
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, npm_config_cache: os.tmpdir() },
+      },
     );
     if (packed.status !== 0)
       throw new Error(`Could not repack ${file}: ${packed.stderr}`);

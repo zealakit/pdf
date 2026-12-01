@@ -1,8 +1,19 @@
 [package]
-name = "pdf-common"
+name = "zealakit-pdf-common"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Shared PDF limits, affine transforms, structured errors, and single-threaded Wasm linear-memory ABI for zealakit-pdf."
+readme = "README.md"
+keywords = ["pdf", "wasm", "affine", "limits", "zealakit"]
+categories = ["parser-implementations", "wasm"]
+
+[lib]
+name = "pdf_common"
 
 [dependencies]
 serde.workspace = true

@@ -1,0 +1,24 @@
+[package]
+name = "zealakit-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Unified pure-Rust PDF parser, generator, PAdES signer, PDF/A-2b converter, and optional tiny-skia rasterizer (native Rust facade for @zealakit/pdf)."
+readme = "README.md"
+keywords = ["pdf", "wasm", "renderer", "pades", "zealakit"]
+categories = ["parser-implementations", "rendering", "wasm"]
+
+[features]
+default = ["core", "render"]
+full = ["core", "render"]
+core = ["dep:zealakit-pdf-core"]
+render = ["core", "dep:zealakit-pdf-render"]
+
+[dependencies]
+zealakit-pdf-common = { version = "1.0.0-beta.1", path = "../pdf-common" }
+zealakit-pdf-core = { version = "1.0.0-beta.1", path = "../pdf-core-wasm", optional = true }
+zealakit-pdf-render = { version = "1.0.0-beta.1", path = "../pdf-render-wasm", optional = true }

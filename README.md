@@ -250,4 +250,20 @@ pnpm check
 # Quick performance benchmark & trilingual README check
 pnpm bench
 pnpm readme:check
+
+# Release, Cargo crates & npm publish checks
+pnpm release:check
+pnpm publish:check
+
+# Manual publish (after cargo login & npm login)
+pnpm cargo:publish:all   # publishes zealakit-pdf-common -> zealakit-pdf-core -> zealakit-pdf-render -> zealakit-pdf
+pnpm npm:publish:all     # publishes @zealakit/pdf and all 4 UI adapter tarballs
+```
+
+### Rust Crates (`crates.io`)
+
+```bash
+cargo add zealakit-pdf
+# Or core only (without the tiny-skia rasterizer):
+cargo add zealakit-pdf --no-default-features --features core
 ```

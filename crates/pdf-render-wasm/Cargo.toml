@@ -1,15 +1,24 @@
 [package]
-name = "pdf-render-wasm"
+name = "zealakit-pdf-render"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Pure-Rust tiny-skia PDF page rasterizer (PNG, JPEG, WebP, raw RGBA) for zealakit-pdf."
+readme = "README.md"
+keywords = ["pdf", "renderer", "tiny-skia", "wasm", "zealakit"]
+categories = ["rendering", "wasm"]
 
 [lib]
+name = "pdf_render_wasm"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pdf-common = { path = "../pdf-common" }
-pdf-core-wasm = { path = "../pdf-core-wasm" }
+pdf-common = { package = "zealakit-pdf-common", version = "1.0.0-beta.1", path = "../pdf-common" }
+pdf-core-wasm = { package = "zealakit-pdf-core", version = "1.0.0-beta.1", path = "../pdf-core-wasm" }
 serde.workspace = true
 serde_json.workspace = true
 tiny-skia = { version = "0.11", default-features = false, features = [

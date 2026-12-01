@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@zealakit/pdf — Vanilla Example</title>
+  </head>
+  <body>
+    <main id="app">
+      <h1>@zealakit/pdf — Vanilla Headless Viewer</h1>
+      <div id="pdf-viewer">
+        <div data-slot="pdf-toolbar" role="toolbar">
+          <button id="prev-page" type="button">Previous</button>
+          <span id="page-indicator">Page 1 / 5</span>
+          <button id="next-page" type="button">Next</button>
+        </div>
+        <div data-slot="pdf-viewport">
+          <div data-slot="pdf-page" data-page-index="0">Sample PDF Page 1</div>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

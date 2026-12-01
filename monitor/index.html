@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Zealakit PDF Dependency Monitor</title>
+  </head>
+  <body>
+    <main>
+      <h1>Zealakit PDF — Dependency Monitor</h1>
+      <p id="status">Loading workspace manifests...</p>
+      <div id="manifests"></div>
+    </main>
+    <script type="module">
+      const statusEl = document.getElementById("status");
+      const container = document.getElementById("manifests");
+      const res = await fetch("/api/manifests");
+      const data = await res.json();
+      if (statusEl) statusEl.textContent = `Loaded ${data.manifests.length} manifest(s).`;
+      if (container) {
+        for (const m of data.manifests) {
+          const section = document.createElement("section");
+          const h2 = document.createElement("h2");
+          h2.textContent = `${m.name} (${m.version})`;
+          const pre = document.createElement("pre");
+          pre.textContent = JSON.stringify(m, null, 2);
+          section.append(h2, pre);
+          container.appendChild(section);
+        }
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,86 @@
+#!/usr/bin/env node
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
+import { build } from "esbuild";
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const pdfDist = path.join(root, "packages", "pdf", "dist", "index.js");
+
+if (!existsSync(pdfDist)) {
+  console.log(
+    "validate-tree-shaking: packages/pdf/dist not built yet; skipping.",
+  );
+  process.exit(0);
+}
+
+const coreOut = await build({
+  stdin: {
+    contents: `import { inspectPdf, extractText } from "@zealakit/pdf"; console.log(inspectPdf, extractText);`,
+    resolveDir: path.join(root, "packages", "pdf"),
+    loader: "ts",
+  },
+  bundle: true,
+  write: false,
+  format: "esm",
+  platform: "browser",
+});
+const coreCode = coreOut.outputFiles[0]?.text ?? "";
+if (
+  coreCode.includes("pdf_render_wasm") ||
+  coreCode.includes("registerPdfRasterizerAdapter") ||
+  coreCode.includes("convertHtmlToPdf") ||
+  coreCode.includes("convertPdfToHtml") ||
+  coreCode.includes("convertPdfToMarkdown") ||
+  coreCode.includes("verifySignatureWithWebCrypto") ||
+  coreCode.includes("signPdfCryptographic")
+) {
+  console.error(
+    "validate-tree-shaking: root @zealakit/pdf pulled ./render, ./html, ./markdown, or ./sign symbols!",
+  );
+  process.exit(1);
+}
+
+for (const fw of ["vanilla", "react", "vue", "svelte"]) {
+  const viewEntry = path.join(
+    root,
+    "packages",
+    `pdf-${fw}`,
+    "dist",
+    "view",
+    "index.js",
+  );
+  if (!existsSync(viewEntry)) continue;
+  const viewOut = await build({
+    entryPoints: [viewEntry],
+    bundle: true,
+    minify: true,
+    write: false,
+    format: "esm",
+    platform: "browser",
+    external: [
+      "react",
+      "react-dom",
+      "vue",
+      "svelte",
+      "@zealakit/pdf",
+      "@zealakit/ui-engine",
+    ],
+  });
+  const text = viewOut.outputFiles[0]?.text ?? "";
+  const gz = gzipSync(Buffer.from(text), { level: 9 }).byteLength;
+  if (text.includes("PdfAnnotationLayer") || text.includes("PdfSignaturePad")) {
+    console.error(
+      `validate-tree-shaking: pdf-${fw}/view pulled optional editor symbols!`,
+    );
+    process.exit(1);
+  }
+  if (gz > 25600) {
+    console.error(`validate-tree-shaking: pdf-${fw}/view gz ${gz} > 25600`);
+    process.exit(1);
+  }
+}
+console.log(
+  "validate-tree-shaking: dual-Wasm and ./view tree-shaking verified.",
+);

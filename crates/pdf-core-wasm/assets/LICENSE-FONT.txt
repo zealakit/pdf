@@ -1,0 +1,7 @@
+Latin-VI-Sans Fallback Font (Generated Minimal Sans-Serif TTF)
+Copyright (c) 2026 nqhed - Huy Ed. Nguyen
+License: MIT
+
+Permissive embedded fallback TrueType font covering ASCII (U+0020..U+007E),
+Latin-1 Supplement (U+00A0..U+00FF), Latin Extended-A/B (U+0100..U+01B0),
+Latin Extended Additional Vietnamese (U+1EA0..U+1EF9), and general punctuation (U+2013..U+2014).

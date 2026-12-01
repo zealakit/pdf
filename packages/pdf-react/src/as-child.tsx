@@ -1,0 +1,65 @@
+"use client";
+
+import {
+  Children,
+  cloneElement,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+} from "react";
+import { PdfError } from "@zealakit/pdf";
+
+export type SlotProps = Record<string, unknown> & {
+  readonly asChild?: boolean | undefined;
+  readonly defaultTag: "div" | "button" | "nav" | "aside";
+  readonly onNode?: ((value: never) => void) | undefined;
+  readonly slotRole?: string | undefined;
+  readonly children?: ReactNode | undefined;
+};
+
+export function Slot({
+  asChild,
+  defaultTag,
+  onNode,
+  slotRole,
+  children,
+  ...rest
+}: SlotProps): ReactElement {
+  const roleVal = (rest["role"] as string | undefined) ?? slotRole;
+  const baseProps: Record<string, unknown> =
+    roleVal !== undefined ? { ...rest, role: roleVal } : { ...rest };
+
+  if (asChild === true) {
+    const child = Children.only(children);
+    if (!isValidElement(child)) {
+      throw new PdfError(
+        "PDF6002_INVALID_AS_CHILD",
+        "ui",
+        "asChild requires a single valid React element child.",
+        false,
+      );
+    }
+    const childProps = child.props as Record<string, unknown>;
+    const mergedProps: Record<string, unknown> = {
+      ...baseProps,
+      ...childProps,
+      ref: (node: unknown) => {
+        onNode?.(node as never);
+        const cr = childProps["ref"] as Ref<unknown> | undefined;
+        if (typeof cr === "function") {
+          cr(node);
+        } else if (cr !== undefined && cr !== null && typeof cr === "object") {
+          (cr as { current: unknown }).current = node;
+        }
+      },
+    };
+    return cloneElement(child, mergedProps);
+  }
+  const Tag = defaultTag;
+  return (
+    <Tag {...baseProps} ref={onNode as Ref<never>}>
+      {children}
+    </Tag>
+  );
+}

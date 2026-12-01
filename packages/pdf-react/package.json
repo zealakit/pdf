@@ -1,0 +1,102 @@
+{
+  "name": "@zealakit/pdf-react",
+  "version": "1.0.0-beta.1",
+  "private": false,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Zero-style composable headless React primitives with 7 tree-shakeable subpaths for @zealakit/pdf.",
+  "author": "nqhed - Huy Ed. Nguyen",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zealakit/pdf.git",
+    "directory": "packages/pdf-react"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./outline": {
+      "types": "./dist/outline.d.ts",
+      "import": "./dist/outline.js",
+      "default": "./dist/outline.js"
+    },
+    "./thumbnails": {
+      "types": "./dist/thumbnails.d.ts",
+      "import": "./dist/thumbnails.js",
+      "default": "./dist/thumbnails.js"
+    },
+    "./search": {
+      "types": "./dist/search.d.ts",
+      "import": "./dist/search.js",
+      "default": "./dist/search.js"
+    },
+    "./forms": {
+      "types": "./dist/forms.d.ts",
+      "import": "./dist/forms.js",
+      "default": "./dist/forms.js"
+    },
+    "./annotate": {
+      "types": "./dist/annotate.d.ts",
+      "import": "./dist/annotate.js",
+      "default": "./dist/annotate.js"
+    },
+    "./sign": {
+      "types": "./dist/sign.d.ts",
+      "import": "./dist/sign.js",
+      "default": "./dist/sign.js"
+    },
+    "./diff": {
+      "types": "./dist/diff.d.ts",
+      "import": "./dist/diff.js",
+      "default": "./dist/diff.js"
+    },
+    "./layers": {
+      "types": "./dist/layers.d.ts",
+      "import": "./dist/layers.js",
+      "default": "./dist/layers.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "@zealakit/pdf": "^1.0.0-beta.1",
+    "@zealakit/ui-engine": "^1.0.0-beta.1",
+    "react": ">=18 <20",
+    "react-dom": ">=18 <20"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@zealakit/pdf": "workspace:*",
+    "@zealakit/pdf-conformance": "workspace:*",
+    "@zealakit/pdf-ui-core": "workspace:*",
+    "@zealakit/ui-engine": "^1.0.0-beta.1",
+    "happy-dom": "^21.0.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node ../../scripts/vendor-core.mjs packages/pdf-react",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+    "test": "pnpm build && node --import ./tests/setup.ts --test tests/*.test.ts",
+    "clean": "rm -rf dist",
+    "prepack": "pnpm run build"
+  }
+}

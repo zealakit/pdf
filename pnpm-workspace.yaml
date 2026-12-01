@@ -1,0 +1,11 @@
+packages:
+  - "packages/*"
+  - "examples/*"
+
+allowBuilds:
+  esbuild: true
+
+minimumReleaseAgeExclude:
+  - "oxfmt@0.79.0"
+  - "oxlint@1.94.0"
+  - "@zealakit/ui-engine@1.0.0-beta.1"

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+target/
+coverage/
+*.tgz
+artifacts/
+monitor/reports/*
+!monitor/reports/.gitkeep
+*.tsbuildinfo
+.svelte-kit/
+.next/
+.DS_Store
+playwright-report/
+test-results/

@@ -1,0 +1,45 @@
+{
+  "name": "@zealakit/pdf-ui-core",
+  "version": "1.0.0-beta.1",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Internal framework-agnostic UI state, virtualization, and interaction controllers for @zealakit/pdf.",
+  "author": "nqhed - Huy Ed. Nguyen",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./view": {
+      "types": "./dist/controllers/viewer-controller.d.ts",
+      "import": "./dist/controllers/viewer-controller.js",
+      "default": "./dist/controllers/viewer-controller.js"
+    },
+    "./extensions": {
+      "types": "./dist/controllers/editor-extensions.d.ts",
+      "import": "./dist/controllers/editor-extensions.js",
+      "default": "./dist/controllers/editor-extensions.js"
+    }
+  },
+  "dependencies": {
+    "@zealakit/pdf": "workspace:*",
+    "@zealakit/ui-engine": "^1.0.0-beta.1"
+  },
+  "devDependencies": {
+    "happy-dom": "^21.0.4"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+    "test": "pnpm build && node --import ./tests/setup.ts --test tests/*.test.ts",
+    "clean": "rm -rf dist"
+  }
+}

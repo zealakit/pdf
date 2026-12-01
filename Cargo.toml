@@ -4,6 +4,7 @@ members = [
   "crates/pdf-common",
   "crates/pdf-core-wasm",
   "crates/pdf-render-wasm",
+  "crates/zealakit-pdf",
 ]
 
 [workspace.package]
@@ -13,7 +14,7 @@ license = "MIT"
 authors = ["nqhed - Huy Ed. Nguyen"]
 repository = "https://github.com/zealakit/pdf"
 homepage = "https://github.com/zealakit/pdf"
-rust-version = "1.82"
+rust-version = "1.88"
 
 [workspace.dependencies]
 serde = { version = "1.0", default-features = false, features = [

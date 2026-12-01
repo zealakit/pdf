@@ -243,4 +243,20 @@ cargo test --manifest-path Cargo.toml --workspace
 pnpm check
 pnpm bench
 pnpm readme:check
+
+# Kiểm tra đóng gói npm & Cargo crate trước khi publish
+pnpm release:check
+pnpm publish:check
+
+# Publish thủ công lên crates.io & npm (sau khi cargo login & npm login)
+pnpm cargo:publish:all   # publish theo thứ tự: zealakit-pdf-common -> zealakit-pdf-core -> zealakit-pdf-render -> zealakit-pdf
+pnpm npm:publish:all     # publish @zealakit/pdf và 4 package UI adapter
+```
+
+### Dùng trực tiếp trong Rust (`crates.io`)
+
+```bash
+cargo add zealakit-pdf
+# Hoặc chỉ dùng lõi (không kèm bộ render ảnh tiny-skia):
+cargo add zealakit-pdf --no-default-features --features core
 ```

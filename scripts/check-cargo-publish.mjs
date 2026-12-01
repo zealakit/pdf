@@ -10,6 +10,7 @@ const CRATE_ORDER = [
   { name: "zealakit-pdf-common", dir: "crates/pdf-common" },
   { name: "zealakit-pdf-core", dir: "crates/pdf-core-wasm" },
   { name: "zealakit-pdf-render", dir: "crates/pdf-render-wasm" },
+  { name: "zealakit-pdf", dir: "crates/zealakit-pdf" },
 ];
 
 const failures = [];

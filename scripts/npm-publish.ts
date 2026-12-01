@@ -70,7 +70,7 @@ if (cmd === "check") {
       encoding: "utf8",
     });
     if (list.status !== 0) fail(`could not list ${tgz}`);
-    const entries = list.stdout.split("\n");
+    const entries = list.stdout.split("\n").filter(Boolean);
     for (const req of [
       "package/package.json",
       "package/README.md",
@@ -80,6 +80,20 @@ if (cmd === "check") {
     ]) {
       if (!entries.includes(req)) {
         fail(`${tgz}: missing required entry ${req}`);
+      }
+    }
+    const forbidden: readonly RegExp[] = [
+      /\/src\//,
+      /\/tests\//,
+      /(^|\/)node_modules\//,
+      /(^|\/)\.npmrc$/,
+      /(^|\/)\.env(?:\.|$)/,
+      /(^|\/)pnpm-lock\.yaml$/,
+      /(^|\/)\.tsbuildinfo$/,
+    ];
+    for (const entry of entries) {
+      if (forbidden.some((re) => re.test(entry))) {
+        fail(`${tgz}: forbidden file in tarball: ${entry}`);
       }
     }
     if (tgz.startsWith("zealakit-pdf-1.")) {

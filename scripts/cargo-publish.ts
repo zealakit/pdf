@@ -4,7 +4,7 @@
  *
  *   pnpm cargo:publish:check
  *   pnpm cargo:publish:all [--allow-dirty] [--dry-run]
- *   node --strip-types scripts/cargo-publish.ts <check|common|core|render|all>
+ *   node --strip-types scripts/cargo-publish.ts <check|common|core|render|umbrella|all>
  */
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -15,7 +15,7 @@ const PROJECT_ROOT = path.resolve(
   "..",
 );
 
-type CrateId = "common" | "core" | "render";
+type CrateId = "common" | "core" | "render" | "umbrella";
 type Command = "check" | CrateId | "all";
 
 type CrateMeta = {
@@ -27,7 +27,8 @@ type CrateMeta = {
 const CRATES: readonly CrateMeta[] = [
   { id: "common", name: "zealakit-pdf-common", waitAfterPublishMs: 15_000 },
   { id: "core", name: "zealakit-pdf-core", waitAfterPublishMs: 15_000 },
-  { id: "render", name: "zealakit-pdf-render", waitAfterPublishMs: 0 },
+  { id: "render", name: "zealakit-pdf-render", waitAfterPublishMs: 15_000 },
+  { id: "umbrella", name: "zealakit-pdf", waitAfterPublishMs: 0 },
 ];
 
 function fail(message: string): never {
@@ -65,7 +66,7 @@ if (cmd === "check") {
 const targets = cmd === "all" ? CRATES : CRATES.filter((c) => c.id === cmd);
 if (targets.length === 0) {
   fail(
-    `unknown target "${cmd}". Expected check | common | core | render | all`,
+    `unknown target "${cmd}". Expected check | common | core | render | umbrella | all`,
   );
 }
 

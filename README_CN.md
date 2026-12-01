@@ -243,4 +243,20 @@ cargo test --manifest-path Cargo.toml --workspace
 pnpm check
 pnpm bench
 pnpm readme:check
+
+# 发布前打包校验（npm 与 Cargo crates）
+pnpm release:check
+pnpm publish:check
+
+# 手动发布到 crates.io 与 npm（需先执行 cargo login 与 npm login）
+pnpm cargo:publish:all   # 按依赖顺序发布：zealakit-pdf-common -> zealakit-pdf-core -> zealakit-pdf-render -> zealakit-pdf
+pnpm npm:publish:all     # 发布 @zealakit/pdf 及 4 个 UI 适配器包
+```
+
+### 在 Rust 中直接使用 (`crates.io`)
+
+```bash
+cargo add zealakit-pdf
+# 或仅使用核心（不包含 tiny-skia 光栅化渲染器）：
+cargo add zealakit-pdf --no-default-features --features core
 ```

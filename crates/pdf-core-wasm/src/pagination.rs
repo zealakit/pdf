@@ -5,9 +5,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::edits::build_image_xobject;
 use crate::fonts::{
-    check_glyph_coverage_and_subset, encode_text_as_hex_gids, measure_text_pt, resolve_font_bytes,
+    check_glyph_coverage_and_subset_with_mode, encode_text_as_hex_gids, measure_text_pt,
+    resolve_font_bytes,
 };
-use crate::generate::{GeneratePdfInput, MarginsPt, PdfBlockInput};
+use crate::generate::{
+    GeneratePdfInput, MarginsPt, PdfBlockInput, PdfPatternSpec, PdfShadingSpec, PdfVectorDrawOp,
+};
 use crate::manipulate::serialize_pdf;
 use crate::parser::{PdfObjId, PdfObject};
 
@@ -285,7 +288,9 @@ fn collect_block_chars(block: &PdfBlockInput, needed: &mut BTreeSet<char>) -> Re
                 return Err(PdfWasmError::generate_spec_invalid("image"));
             }
         }
-        PdfBlockInput::HorizontalRule { .. } | PdfBlockInput::PageBreak => {}
+        PdfBlockInput::Vector { .. }
+        | PdfBlockInput::HorizontalRule { .. }
+        | PdfBlockInput::PageBreak => {}
     }
     Ok(())
 }
@@ -502,6 +507,7 @@ fn estimate_block_min_height(block: &PdfBlockInput) -> f64 {
         },
         PdfBlockInput::Paragraph { font_size_pt, .. } => font_size_pt.unwrap_or(11.0) * 1.35 * 2.0,
         PdfBlockInput::Image { width_pt, height_pt, .. } => height_pt.unwrap_or(*width_pt * 0.6),
+        PdfBlockInput::Vector { height_pt, .. } => *height_pt,
         PdfBlockInput::Table { .. } => 36.0,
         _ => 24.0,
     }
@@ -559,6 +565,266 @@ fn parse_rich_cell(val: &serde_json::Value) -> ParsedRichCell {
     }
 }
 
+struct VectorResources {
+    ext_g_state_objs: BTreeMap<String, PdfObjId>,
+    shading_objs: BTreeMap<String, PdfObjId>,
+    pattern_objs: BTreeMap<String, PdfObjId>,
+    form_xobj_objs: BTreeMap<String, PdfObjId>,
+    ext_g_state_names: BTreeMap<String, String>,
+    shading_names: BTreeMap<String, String>,
+    pattern_names: BTreeMap<String, String>,
+    form_xobj_names: BTreeMap<String, String>,
+}
+
+fn parse_hex_rgb_vec(hex: &str) -> (f64, f64, f64) {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() >= 6 {
+        let r = u8::from_str_radix(&clean[0..2], 16).unwrap_or(0) as f64 / 255.0;
+        let g = u8::from_str_radix(&clean[2..4], 16).unwrap_or(0) as f64 / 255.0;
+        let b = u8::from_str_radix(&clean[4..6], 16).unwrap_or(0) as f64 / 255.0;
+        (r, g, b)
+    } else {
+        (0.0, 0.0, 0.0)
+    }
+}
+
+fn tokenize_svg_path(d: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut num = String::new();
+    let mut has_dot = false;
+    for ch in d.chars() {
+        if ch.is_ascii_alphabetic() {
+            if !num.is_empty() {
+                tokens.push(core::mem::take(&mut num));
+                has_dot = false;
+            }
+            tokens.push(ch.to_string());
+        } else if ch == ',' || ch.is_ascii_whitespace() {
+            if !num.is_empty() {
+                tokens.push(core::mem::take(&mut num));
+                has_dot = false;
+            }
+        } else if (ch == '-' || ch == '+') && !num.is_empty() && !num.ends_with(['e', 'E']) {
+            tokens.push(core::mem::take(&mut num));
+            has_dot = false;
+            num.push(ch);
+        } else if ch == '.' && has_dot {
+            tokens.push(core::mem::take(&mut num));
+            num.push(ch);
+        } else {
+            if ch == '.' {
+                has_dot = true;
+            }
+            num.push(ch);
+        }
+    }
+    if !num.is_empty() {
+        tokens.push(num);
+    }
+    tokens
+}
+
+fn compile_svg_path_to_pdf_ops(
+    path_data: &str,
+    flip_y: bool,
+    scale: f64,
+    x_pt: f64,
+    y_pt: f64,
+) -> String {
+    let tokens = tokenize_svg_path(path_data);
+    let mut out = String::new();
+    let mut i = 0usize;
+    let mut cmd = '\0';
+    let mut cur_x = 0.0_f64;
+    let mut cur_y = 0.0_f64;
+    let mut start_x = 0.0_f64;
+    let mut start_y = 0.0_f64;
+
+    let tx = |vx: f64| -> f64 { x_pt + vx * scale };
+    let ty = |vy: f64| -> f64 {
+        if flip_y {
+            y_pt - vy * scale
+        } else {
+            y_pt + vy * scale
+        }
+    };
+    let next_num = |idx: &mut usize| -> Option<f64> {
+        if *idx < tokens.len() {
+            if let Ok(v) = tokens[*idx].parse::<f64>() {
+                *idx += 1;
+                return Some(v);
+            }
+        }
+        None
+    };
+
+    while i < tokens.len() {
+        if tokens[i].len() == 1 && tokens[i].chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+            cmd = tokens[i].chars().next().unwrap_or('\0');
+            i += 1;
+            if cmd == 'Z' || cmd == 'z' {
+                out.push_str("h ");
+                cur_x = start_x;
+                cur_y = start_y;
+                continue;
+            }
+        }
+        match cmd {
+            'M' | 'm' => {
+                let Some(nx) = next_num(&mut i) else { break };
+                let Some(ny) = next_num(&mut i) else { break };
+                let (ax, ay) = if cmd == 'm' { (cur_x + nx, cur_y + ny) } else { (nx, ny) };
+                cur_x = ax;
+                cur_y = ay;
+                start_x = ax;
+                start_y = ay;
+                out.push_str(&format!("{:.3} {:.3} m ", tx(ax), ty(ay)));
+                cmd = if cmd == 'm' { 'l' } else { 'L' };
+            }
+            'L' | 'l' => {
+                let Some(nx) = next_num(&mut i) else { break };
+                let Some(ny) = next_num(&mut i) else { break };
+                let (ax, ay) = if cmd == 'l' { (cur_x + nx, cur_y + ny) } else { (nx, ny) };
+                cur_x = ax;
+                cur_y = ay;
+                out.push_str(&format!("{:.3} {:.3} l ", tx(ax), ty(ay)));
+            }
+            'H' | 'h' => {
+                let Some(nx) = next_num(&mut i) else { break };
+                let ax = if cmd == 'h' { cur_x + nx } else { nx };
+                cur_x = ax;
+                out.push_str(&format!("{:.3} {:.3} l ", tx(ax), ty(cur_y)));
+            }
+            'V' | 'v' => {
+                let Some(ny) = next_num(&mut i) else { break };
+                let ay = if cmd == 'v' { cur_y + ny } else { ny };
+                cur_y = ay;
+                out.push_str(&format!("{:.3} {:.3} l ", tx(cur_x), ty(ay)));
+            }
+            'C' | 'c' => {
+                let (Some(x1), Some(y1), Some(x2), Some(y2), Some(x3), Some(y3)) = (
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                ) else {
+                    break;
+                };
+                let (ax1, ay1, ax2, ay2, ax3, ay3) = if cmd == 'c' {
+                    (cur_x + x1, cur_y + y1, cur_x + x2, cur_y + y2, cur_x + x3, cur_y + y3)
+                } else {
+                    (x1, y1, x2, y2, x3, y3)
+                };
+                cur_x = ax3;
+                cur_y = ay3;
+                out.push_str(&format!(
+                    "{:.3} {:.3} {:.3} {:.3} {:.3} {:.3} c ",
+                    tx(ax1), ty(ay1), tx(ax2), ty(ay2), tx(ax3), ty(ay3)
+                ));
+            }
+            'Q' | 'q' => {
+                let (Some(cx), Some(cy), Some(x3), Some(y3)) = (
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                    next_num(&mut i),
+                ) else {
+                    break;
+                };
+                let (acx, acy, ax3, ay3) = if cmd == 'q' {
+                    (cur_x + cx, cur_y + cy, cur_x + x3, cur_y + y3)
+                } else {
+                    (cx, cy, x3, y3)
+                };
+                let cp1x = cur_x + (2.0 / 3.0) * (acx - cur_x);
+                let cp1y = cur_y + (2.0 / 3.0) * (acy - cur_y);
+                let cp2x = ax3 + (2.0 / 3.0) * (acx - ax3);
+                let cp2y = ay3 + (2.0 / 3.0) * (acy - ay3);
+                cur_x = ax3;
+                cur_y = ay3;
+                out.push_str(&format!(
+                    "{:.3} {:.3} {:.3} {:.3} {:.3} {:.3} c ",
+                    tx(cp1x), ty(cp1y), tx(cp2x), ty(cp2y), tx(ax3), ty(ay3)
+                ));
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+fn render_vector_ops_to_stream(
+    ops: &[PdfVectorDrawOp],
+    origin_x: f64,
+    origin_y: f64,
+    vres: &VectorResources,
+) -> String {
+    let mut s = String::new();
+    for op in ops {
+        s.push_str("q ");
+        if let Some(ref gs_id) = op.ext_g_state_id {
+            if let Some(gs_name) = vres.ext_g_state_names.get(gs_id) {
+                s.push_str(&format!("/{gs_name} gs "));
+            }
+        }
+        let has_shading = op
+            .fill_shading_id
+            .as_ref()
+            .and_then(|id| vres.shading_names.get(id));
+        let has_pattern = op
+            .fill_pattern_id
+            .as_ref()
+            .and_then(|id| vres.pattern_names.get(id));
+        let has_fill_color = op.fill_color.is_some();
+        let has_stroke = op.stroke_color.is_some();
+
+        if let Some(ref fc) = op.fill_color {
+            let (r, g, b) = parse_hex_rgb_vec(fc);
+            s.push_str(&format!("{r:.3} {g:.3} {b:.3} rg "));
+        }
+        if let Some(pat_name) = has_pattern {
+            s.push_str(&format!("/Pattern cs /{pat_name} scn "));
+        }
+        if let Some(ref sc) = op.stroke_color {
+            let (r, g, b) = parse_hex_rgb_vec(sc);
+            let sw = op
+                .stroke_width_pt
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(1.0);
+            s.push_str(&format!("{r:.3} {g:.3} {b:.3} RG {sw:.2} w "));
+        }
+
+        let path_ops = compile_svg_path_to_pdf_ops(
+            &op.path_data,
+            op.flip_y.unwrap_or(false),
+            op.scale.filter(|v| v.is_finite()).unwrap_or(1.0),
+            origin_x + op.x_pt.filter(|v| v.is_finite()).unwrap_or(0.0),
+            origin_y + op.y_pt.filter(|v| v.is_finite()).unwrap_or(0.0),
+        );
+        s.push_str(&path_ops);
+
+        let evenodd = op.winding_rule.as_deref() == Some("evenodd");
+        if let Some(sh_name) = has_shading {
+            s.push_str(if evenodd { "W* n " } else { "W n " });
+            s.push_str(&format!("/{sh_name} sh "));
+        } else if (has_fill_color || has_pattern.is_some()) && has_stroke {
+            s.push_str(if evenodd { "B* " } else { "B " });
+        } else if has_fill_color || has_pattern.is_some() {
+            s.push_str(if evenodd { "f* " } else { "f " });
+        } else if has_stroke {
+            s.push_str("S ");
+        } else {
+            s.push_str("n ");
+        }
+        s.push_str("Q\n");
+    }
+    s
+}
+
 pub fn generate_pdf_with_meta(
     spec: &GeneratePdfInput,
     extra_warnings: Vec<PaginationWarning>,
@@ -600,13 +866,233 @@ pub fn generate_pdf_with_meta(
     let empty_fonts = BTreeMap::new();
     let custom_fonts = spec.fonts.as_ref().unwrap_or(&empty_fonts);
     let font_bytes = resolve_font_bytes(custom_fonts, "default");
-    let subset_font = check_glyph_coverage_and_subset(
+    let subset_font = check_glyph_coverage_and_subset_with_mode(
         font_bytes,
         "default",
         &needed_chars,
         &mut objects,
         &mut next_id,
+        spec.subset_fonts.unwrap_or(true),
     )?;
+
+    let mut vres = VectorResources {
+        ext_g_state_objs: BTreeMap::new(),
+        shading_objs: BTreeMap::new(),
+        pattern_objs: BTreeMap::new(),
+        form_xobj_objs: BTreeMap::new(),
+        ext_g_state_names: BTreeMap::new(),
+        shading_names: BTreeMap::new(),
+        pattern_names: BTreeMap::new(),
+        form_xobj_names: BTreeMap::new(),
+    };
+    if let Some(ref gs_list) = spec.ext_g_states {
+        for (idx, gs) in gs_list.iter().enumerate() {
+            let gs_id = (next_id, 0);
+            next_id += 1;
+            let mut d = BTreeMap::new();
+            d.insert("Type".to_string(), PdfObject::Name("ExtGState".to_string()));
+            if let Some(ca) = gs.fill_opacity.filter(|v| v.is_finite()) {
+                d.insert("ca".to_string(), PdfObject::Real(ca.clamp(0.0, 1.0)));
+            }
+            if let Some(ca_stroke) = gs.stroke_opacity.filter(|v| v.is_finite()) {
+                d.insert("CA".to_string(), PdfObject::Real(ca_stroke.clamp(0.0, 1.0)));
+            }
+            if let Some(ref bm) = gs.blend_mode {
+                d.insert("BM".to_string(), PdfObject::Name(bm.clone()));
+            }
+            objects.insert(gs_id, PdfObject::Dict(d));
+            let name = format!("GS{}", idx + 1);
+            vres.ext_g_state_objs.insert(name.clone(), gs_id);
+            vres.ext_g_state_names.insert(gs.id.clone(), name);
+        }
+    }
+    if let Some(ref sh_list) = spec.shadings {
+        for (idx, sh) in sh_list.iter().enumerate() {
+            let (sh_user_id, sh_type, coords, stops) = match sh {
+                PdfShadingSpec::Axial { id, x0, y0, x1, y1, stops } => (
+                    id.clone(),
+                    2i64,
+                    vec![PdfObject::Real(*x0), PdfObject::Real(*y0), PdfObject::Real(*x1), PdfObject::Real(*y1)],
+                    stops,
+                ),
+                PdfShadingSpec::Radial { id, x0, y0, r0, x1, y1, r1, stops } => (
+                    id.clone(),
+                    3i64,
+                    vec![
+                        PdfObject::Real(*x0), PdfObject::Real(*y0), PdfObject::Real(*r0),
+                        PdfObject::Real(*x1), PdfObject::Real(*y1), PdfObject::Real(*r1),
+                    ],
+                    stops,
+                ),
+            };
+            let fn_id = if stops.len() > 2 {
+                let mut sub_fns = Vec::new();
+                let mut bounds = Vec::new();
+                let mut encode = Vec::new();
+                for pair_idx in 0..stops.len() - 1 {
+                    let c0 = parse_hex_rgb_vec(&stops[pair_idx].color);
+                    let c1 = parse_hex_rgb_vec(&stops[pair_idx + 1].color);
+                    let sub_id = (next_id, 0);
+                    next_id += 1;
+                    let mut sf = BTreeMap::new();
+                    sf.insert("FunctionType".to_string(), PdfObject::Int(2));
+                    sf.insert("Domain".to_string(), PdfObject::Array(vec![PdfObject::Real(0.0), PdfObject::Real(1.0)]));
+                    sf.insert("C0".to_string(), PdfObject::Array(vec![PdfObject::Real(c0.0), PdfObject::Real(c0.1), PdfObject::Real(c0.2)]));
+                    sf.insert("C1".to_string(), PdfObject::Array(vec![PdfObject::Real(c1.0), PdfObject::Real(c1.1), PdfObject::Real(c1.2)]));
+                    sf.insert("N".to_string(), PdfObject::Real(1.0));
+                    objects.insert(sub_id, PdfObject::Dict(sf));
+                    sub_fns.push(PdfObject::Ref(sub_id.0, 0));
+                    encode.push(PdfObject::Real(0.0));
+                    encode.push(PdfObject::Real(1.0));
+                    if pair_idx + 1 < stops.len() - 1 {
+                        let b = stops[pair_idx + 1].offset.clamp(0.0, 1.0);
+                        bounds.push(PdfObject::Real(b));
+                    }
+                }
+                let stitch_id = (next_id, 0);
+                next_id += 1;
+                let mut stitch = BTreeMap::new();
+                stitch.insert("FunctionType".to_string(), PdfObject::Int(3));
+                stitch.insert("Domain".to_string(), PdfObject::Array(vec![PdfObject::Real(0.0), PdfObject::Real(1.0)]));
+                stitch.insert("Functions".to_string(), PdfObject::Array(sub_fns));
+                stitch.insert("Bounds".to_string(), PdfObject::Array(bounds));
+                stitch.insert("Encode".to_string(), PdfObject::Array(encode));
+                objects.insert(stitch_id, PdfObject::Dict(stitch));
+                stitch_id
+            } else {
+                let (c0, c1) = if stops.len() == 2 {
+                    (parse_hex_rgb_vec(&stops[0].color), parse_hex_rgb_vec(&stops[1].color))
+                } else if let Some(first) = stops.first() {
+                    let c = parse_hex_rgb_vec(&first.color);
+                    (c, c)
+                } else {
+                    ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+                };
+                let fid = (next_id, 0);
+                next_id += 1;
+                let mut fn_dict = BTreeMap::new();
+                fn_dict.insert("FunctionType".to_string(), PdfObject::Int(2));
+                fn_dict.insert("Domain".to_string(), PdfObject::Array(vec![PdfObject::Real(0.0), PdfObject::Real(1.0)]));
+                fn_dict.insert("C0".to_string(), PdfObject::Array(vec![PdfObject::Real(c0.0), PdfObject::Real(c0.1), PdfObject::Real(c0.2)]));
+                fn_dict.insert("C1".to_string(), PdfObject::Array(vec![PdfObject::Real(c1.0), PdfObject::Real(c1.1), PdfObject::Real(c1.2)]));
+                fn_dict.insert("N".to_string(), PdfObject::Real(1.0));
+                objects.insert(fid, PdfObject::Dict(fn_dict));
+                fid
+            };
+
+            let sh_id = (next_id, 0);
+            next_id += 1;
+            let mut sd = BTreeMap::new();
+            sd.insert("ShadingType".to_string(), PdfObject::Int(sh_type));
+            sd.insert("ColorSpace".to_string(), PdfObject::Name("DeviceRGB".to_string()));
+            sd.insert("Coords".to_string(), PdfObject::Array(coords));
+            sd.insert("Function".to_string(), PdfObject::Ref(fn_id.0, 0));
+            sd.insert("Extend".to_string(), PdfObject::Array(vec![PdfObject::Bool(true), PdfObject::Bool(true)]));
+            objects.insert(sh_id, PdfObject::Dict(sd));
+            let name = format!("Sh{}", idx + 1);
+            vres.shading_objs.insert(name.clone(), sh_id);
+            vres.shading_names.insert(sh_user_id, name);
+        }
+    }
+    if let Some(ref pat_list) = spec.patterns {
+        for (idx, pat) in pat_list.iter().enumerate() {
+            let pat_id = (next_id, 0);
+            next_id += 1;
+            match pat {
+                PdfPatternSpec::Tiling { id, width_pt, height_pt, x_step_pt, y_step_pt, ops } => {
+                    let stream_str = render_vector_ops_to_stream(ops, 0.0, 0.0, &vres);
+                    let mut pd = BTreeMap::new();
+                    pd.insert("Type".to_string(), PdfObject::Name("Pattern".to_string()));
+                    pd.insert("PatternType".to_string(), PdfObject::Int(1));
+                    pd.insert("PaintType".to_string(), PdfObject::Int(1));
+                    pd.insert("TilingType".to_string(), PdfObject::Int(1));
+                    pd.insert("BBox".to_string(), PdfObject::Array(vec![
+                        PdfObject::Int(0), PdfObject::Int(0), PdfObject::Real(*width_pt), PdfObject::Real(*height_pt),
+                    ]));
+                    pd.insert("XStep".to_string(), PdfObject::Real(x_step_pt.unwrap_or(*width_pt)));
+                    pd.insert("YStep".to_string(), PdfObject::Real(y_step_pt.unwrap_or(*height_pt)));
+                    pd.insert("Resources".to_string(), PdfObject::Dict(BTreeMap::new()));
+                    objects.insert(pat_id, PdfObject::Stream { dict: pd, data: stream_str.into_bytes() });
+                    let name = format!("Pat{}", idx + 1);
+                    vres.pattern_objs.insert(name.clone(), pat_id);
+                    vres.pattern_names.insert(id.clone(), name);
+                }
+                PdfPatternSpec::Image { id, width_pt, height_pt, image_bytes } => {
+                    let mut res = BTreeMap::new();
+                    let mut stream_str = String::new();
+                    if let Ok((img_xobj, _, _)) = build_image_xobject(image_bytes) {
+                        let img_id = (next_id, 0);
+                        next_id += 1;
+                        objects.insert(img_id, img_xobj);
+                        let mut xobj_d = BTreeMap::new();
+                        xobj_d.insert("ImPat".to_string(), PdfObject::Ref(img_id.0, 0));
+                        res.insert("XObject".to_string(), PdfObject::Dict(xobj_d));
+                        stream_str = format!("q {width_pt:.2} 0 0 {height_pt:.2} 0 0 cm /ImPat Do Q\n");
+                    }
+                    let mut pd = BTreeMap::new();
+                    pd.insert("Type".to_string(), PdfObject::Name("Pattern".to_string()));
+                    pd.insert("PatternType".to_string(), PdfObject::Int(1));
+                    pd.insert("PaintType".to_string(), PdfObject::Int(1));
+                    pd.insert("TilingType".to_string(), PdfObject::Int(1));
+                    pd.insert("BBox".to_string(), PdfObject::Array(vec![
+                        PdfObject::Int(0), PdfObject::Int(0), PdfObject::Real(*width_pt), PdfObject::Real(*height_pt),
+                    ]));
+                    pd.insert("XStep".to_string(), PdfObject::Real(*width_pt));
+                    pd.insert("YStep".to_string(), PdfObject::Real(*height_pt));
+                    pd.insert("Resources".to_string(), PdfObject::Dict(res));
+                    objects.insert(pat_id, PdfObject::Stream { dict: pd, data: stream_str.into_bytes() });
+                    let name = format!("Pat{}", idx + 1);
+                    vres.pattern_objs.insert(name.clone(), pat_id);
+                    vres.pattern_names.insert(id.clone(), name);
+                }
+            }
+        }
+    }
+    if let Some(ref fx_list) = spec.form_x_objects {
+        for (idx, fx) in fx_list.iter().enumerate() {
+            let fx_id = (next_id, 0);
+            next_id += 1;
+            let stream_str = render_vector_ops_to_stream(&fx.ops, 0.0, 0.0, &vres);
+            let mut fd = BTreeMap::new();
+            fd.insert("Type".to_string(), PdfObject::Name("XObject".to_string()));
+            fd.insert("Subtype".to_string(), PdfObject::Name("Form".to_string()));
+            fd.insert("BBox".to_string(), PdfObject::Array(vec![
+                PdfObject::Real(fx.bbox_pt.x),
+                PdfObject::Real(fx.bbox_pt.y),
+                PdfObject::Real(fx.bbox_pt.x + fx.bbox_pt.width),
+                PdfObject::Real(fx.bbox_pt.y + fx.bbox_pt.height),
+            ]));
+            let mut fx_res = BTreeMap::new();
+            if !vres.ext_g_state_objs.is_empty() {
+                let mut gs_r = BTreeMap::new();
+                for (name, obj_id) in &vres.ext_g_state_objs {
+                    gs_r.insert(name.clone(), PdfObject::Ref(obj_id.0, obj_id.1));
+                }
+                fx_res.insert("ExtGState".to_string(), PdfObject::Dict(gs_r));
+            }
+            if !vres.shading_objs.is_empty() {
+                let mut sh_r = BTreeMap::new();
+                for (name, obj_id) in &vres.shading_objs {
+                    sh_r.insert(name.clone(), PdfObject::Ref(obj_id.0, obj_id.1));
+                }
+                fx_res.insert("Shading".to_string(), PdfObject::Dict(sh_r));
+            }
+            if !vres.pattern_objs.is_empty() {
+                let mut pat_r = BTreeMap::new();
+                for (name, obj_id) in &vres.pattern_objs {
+                    pat_r.insert(name.clone(), PdfObject::Ref(obj_id.0, obj_id.1));
+                }
+                fx_res.insert("Pattern".to_string(), PdfObject::Dict(pat_r));
+            }
+            if !fx_res.is_empty() {
+                fd.insert("Resources".to_string(), PdfObject::Dict(fx_res));
+            }
+            objects.insert(fx_id, PdfObject::Stream { dict: fd, data: stream_str.into_bytes() });
+            let name = format!("Fm{}", idx + 1);
+            vres.form_xobj_objs.insert(name.clone(), fx_id);
+            vres.form_xobj_names.insert(fx.id.clone(), name);
+        }
+    }
 
     let mut page_streams: Vec<String> = vec![String::new()];
     let mut heading_bookmarks: Vec<(String, usize, f64)> = Vec::new();
@@ -645,6 +1131,7 @@ pub fn generate_pdf_with_meta(
         warnings: &mut Vec<PaginationWarning>,
         char_to_gid: &BTreeMap<char, u16>,
         widths: &BTreeMap<u16, u16>,
+        vres: &VectorResources,
     ) {
         let ensure_space = |needed: f64, cur_y: &mut f64, pages: &mut Vec<String>| {
             if *cur_y - needed < bottom_y && *cur_y < top_y - 1.0 {
@@ -1042,6 +1529,7 @@ pub fn generate_pdf_with_meta(
                         warnings,
                         char_to_gid,
                         widths,
+                        vres,
                     );
                     *cursor_y -= pad;
                     if page_streams.len() - 1 == start_page {
@@ -1340,6 +1828,32 @@ pub fn generate_pdf_with_meta(
                     }
                     *cursor_y -= ih + 6.0;
                 }
+                PdfBlockInput::Vector {
+                    width_pt: _,
+                    height_pt,
+                    ops,
+                    form_x_object_id,
+                    ..
+                } => {
+                    let vh = (*height_pt).min(content_h);
+                    ensure_space(vh, cursor_y, page_streams);
+                    let y_bottom = *cursor_y - vh;
+                    if let Some(cur) = page_streams.last_mut() {
+                        if let Some(ref fx_id) = form_x_object_id {
+                            if let Some(fm_name) = vres.form_xobj_names.get(fx_id) {
+                                cur.push_str(&format!(
+                                    "q 1 0 0 1 {x_left:.2} {y_bottom:.2} cm /{fm_name} Do Q\n"
+                                ));
+                            }
+                        }
+                        if let Some(ref draw_ops) = ops {
+                            cur.push_str(&render_vector_ops_to_stream(
+                                draw_ops, x_left, y_bottom, vres,
+                            ));
+                        }
+                    }
+                    *cursor_y -= vh + 6.0;
+                }
             }
         }
     }
@@ -1363,6 +1877,7 @@ pub fn generate_pdf_with_meta(
         &mut warnings,
         &subset_font.char_to_gid,
         &subset_font.glyph_widths_1000,
+        &vres,
     );
     let _ = &new_page;
 
@@ -1462,8 +1977,32 @@ pub fn generate_pdf_with_meta(
                 PdfObject::Ref(img.obj_id.0, img.obj_id.1),
             );
         }
+        for (name, obj_id) in &vres.form_xobj_objs {
+            xobj_res.insert(name.clone(), PdfObject::Ref(obj_id.0, obj_id.1));
+        }
         if !xobj_res.is_empty() {
             res_dict.insert("XObject".to_string(), PdfObject::Dict(xobj_res));
+        }
+        if !vres.ext_g_state_objs.is_empty() {
+            let mut gs_res = BTreeMap::new();
+            for (name, obj_id) in &vres.ext_g_state_objs {
+                gs_res.insert(name.clone(), PdfObject::Ref(obj_id.0, obj_id.1));
+            }
+            res_dict.insert("ExtGState".to_string(), PdfObject::Dict(gs_res));
+        }
+        if !vres.shading_objs.is_empty() {
+            let mut sh_res = BTreeMap::new();
+            for (name, obj_id) in &vres.shading_objs {
+                sh_res.insert(name.clone(), PdfObject::Ref(obj_id.0, obj_id.1));
+            }
+            res_dict.insert("Shading".to_string(), PdfObject::Dict(sh_res));
+        }
+        if !vres.pattern_objs.is_empty() {
+            let mut pat_res = BTreeMap::new();
+            for (name, obj_id) in &vres.pattern_objs {
+                pat_res.insert(name.clone(), PdfObject::Ref(obj_id.0, obj_id.1));
+            }
+            res_dict.insert("Pattern".to_string(), PdfObject::Dict(pat_res));
         }
         pdict.insert("Resources".to_string(), PdfObject::Dict(res_dict));
         objects.insert(page_id, PdfObject::Dict(pdict));

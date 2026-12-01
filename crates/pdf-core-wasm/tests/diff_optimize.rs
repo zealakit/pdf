@@ -37,6 +37,7 @@ fn ec_pdf_33_page_shift_alignment_and_numeric_delta() {
             },
         ],
         fonts: None,
+        ..Default::default()
     })
     .expect("base pdf");
 
@@ -76,6 +77,7 @@ fn ec_pdf_33_page_shift_alignment_and_numeric_delta() {
             },
         ],
         fonts: None,
+        ..Default::default()
     })
     .expect("rev pdf");
 

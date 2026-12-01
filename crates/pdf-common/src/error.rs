@@ -118,6 +118,46 @@ impl PdfWasmError {
         )
     }
 
+    pub fn signer_failed(provider: &str, reason: &str) -> Self {
+        Self::new(
+            "PDF4013_SIGNER_FAILED",
+            PdfDomain::Manipulate,
+            true,
+            format!("Signer '{provider}' failed: {reason}"),
+            json!({ "provider": provider, "reason": reason }),
+        )
+    }
+
+    pub fn timestamp_failed(reason: &str) -> Self {
+        Self::new(
+            "PDF4014_TIMESTAMP_FAILED",
+            PdfDomain::Manipulate,
+            true,
+            format!("Timestamp authority failed: {reason}"),
+            json!({ "reason": reason }),
+        )
+    }
+
+    pub fn revocation_failed(reason: &str) -> Self {
+        Self::new(
+            "PDF4015_REVOCATION_FAILED",
+            PdfDomain::Manipulate,
+            true,
+            format!("Revocation / validation data fetch failed: {reason}"),
+            json!({ "reason": reason }),
+        )
+    }
+
+    pub fn cert_chain_invalid(reason: &str) -> Self {
+        Self::new(
+            "PDF4016_CERT_CHAIN_INVALID",
+            PdfDomain::Manipulate,
+            true,
+            format!("Invalid certificate chain: {reason}"),
+            json!({ "reason": reason }),
+        )
+    }
+
     pub fn circular_reference(obj_num: u32, gen_num: u16) -> Self {
         Self::new(
             "PDF2007_CIRCULAR_REFERENCE",

@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use crate::decrypt::require_permission;
 use crate::fonts::{
-    check_glyph_coverage_and_subset, encode_text_as_hex_gids, resolve_font_bytes,
+    check_glyph_coverage_and_subset_with_mode, encode_text_as_hex_gids, resolve_font_bytes,
 };
 use crate::forms::apply_form_values_into;
 use crate::incremental::write_incremental_update;
@@ -292,6 +292,7 @@ pub struct ApplyEditsOpts {
     pub form_values: Option<BTreeMap<String, serde_json::Value>>,
     pub save_mode: Option<SaveModeInput>,
     pub flatten: Option<bool>,
+    pub subset_fonts: Option<bool>,
     pub fonts: Option<BTreeMap<String, Vec<u8>>>,
     pub strip_dangerous_actions: Option<bool>,
 }
@@ -500,12 +501,13 @@ pub fn apply_edits_and_export(
     let custom_fonts = opts.fonts.as_ref().unwrap_or(&empty_fonts);
     let font_bytes = resolve_font_bytes(custom_fonts, "default");
     let needs_font_obj = flatten || !content_patches.is_empty() || !redactions.is_empty();
-    let subset_font = check_glyph_coverage_and_subset(
+    let subset_font = check_glyph_coverage_and_subset_with_mode(
         font_bytes,
         "default",
         &needed_chars,
         &mut objects,
         &mut next_id,
+        opts.subset_fonts.unwrap_or(true),
     )?;
     if !needs_font_obj {
         // Avoid emitting unused subset font objects in incremental updates
@@ -519,6 +521,7 @@ pub fn apply_edits_and_export(
                 ctx,
                 fvals,
                 flatten,
+                opts.subset_fonts.unwrap_or(true),
                 custom_fonts,
                 &mut objects,
                 &mut next_id,

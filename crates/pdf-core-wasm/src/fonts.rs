@@ -74,12 +74,70 @@ fn build_minimal_sfnt_subset(
     out
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfTextMetricsResult {
+    pub width_pt: f64,
+    pub height_pt: f64,
+    pub ascent_pt: f64,
+    pub descent_pt: f64,
+}
+
+pub fn measure_text_metrics(
+    text: &str,
+    font_bytes: Option<&[u8]>,
+    font_size_pt: f64,
+) -> Result<PdfTextMetricsResult, PdfWasmError> {
+    let raw = font_bytes.unwrap_or(EMBEDDED_FONT_BYTES);
+    let face = Face::parse(raw, 0).map_err(|e| {
+        PdfWasmError::new(
+            "PDF5003_FONT_LOAD_FAILED",
+            PdfDomain::Extract,
+            true,
+            format!("Failed to parse font for measurement: {e}"),
+            json!({}),
+        )
+    })?;
+    let upem = f64::from(face.units_per_em()).max(1.0);
+    let scale = font_size_pt.max(0.1) / upem;
+    let mut total_adv: f64 = 0.0;
+    for ch in text.chars() {
+        if ch == '\n' || ch == '\r' {
+            continue;
+        }
+        let adv = face
+            .glyph_index(ch)
+            .and_then(|gid| face.glyph_hor_advance(gid))
+            .unwrap_or(500);
+        total_adv += f64::from(adv) * scale;
+    }
+    let ascent_pt = f64::from(face.ascender()) * scale;
+    let descent_pt = f64::from(face.descender()) * scale;
+    Ok(PdfTextMetricsResult {
+        width_pt: total_adv,
+        height_pt: (ascent_pt - descent_pt).abs().max(font_size_pt),
+        ascent_pt,
+        descent_pt,
+    })
+}
+
 pub fn check_glyph_coverage_and_subset(
     font_bytes: &[u8],
     font_name: &str,
     chars: &BTreeSet<char>,
     objects: &mut BTreeMap<PdfObjId, PdfObject>,
     next_id: &mut u32,
+) -> Result<SubsettedFontResult, PdfWasmError> {
+    check_glyph_coverage_and_subset_with_mode(font_bytes, font_name, chars, objects, next_id, true)
+}
+
+pub fn check_glyph_coverage_and_subset_with_mode(
+    font_bytes: &[u8],
+    font_name: &str,
+    chars: &BTreeSet<char>,
+    objects: &mut BTreeMap<PdfObjId, PdfObject>,
+    next_id: &mut u32,
+    subset_fonts: bool,
 ) -> Result<SubsettedFontResult, PdfWasmError> {
     let face = Face::parse(font_bytes, 0).map_err(|e| {
         PdfWasmError::new(
@@ -118,7 +176,11 @@ pub fn check_glyph_coverage_and_subset(
         }
     }
 
-    let subset_bytes = build_minimal_sfnt_subset(font_bytes, &used_gids, &face);
+    let subset_bytes = if subset_fonts {
+        build_minimal_sfnt_subset(font_bytes, &used_gids, &face)
+    } else {
+        font_bytes.to_vec()
+    };
 
     let mut enc = ZlibEncoder::new(Vec::new(), Compression::best());
     let _ = enc.write_all(&subset_bytes);

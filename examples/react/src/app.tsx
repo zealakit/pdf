@@ -28,11 +28,13 @@ import {
   type PdfPageText,
   type PdfRectPt,
   type PdfSearchMatch,
+  type PdfTextSpan,
 } from "@zealakit/pdf";
 import { diffPdfs, type PdfDiffResult } from "@zealakit/pdf/diff";
 import {
   convertHtmlToPdfWithReport,
   convertPdfToHtml,
+  type HtmlToPdfWarning,
 } from "@zealakit/pdf/html";
 import { convertPdfToMarkdown } from "@zealakit/pdf/markdown";
 import { renderPage } from "@zealakit/pdf/render";
@@ -52,6 +54,12 @@ import { PdfLayerList } from "@zealakit/pdf-react/layers";
 import { PdfOutline } from "@zealakit/pdf-react/outline";
 import { PdfSearch } from "@zealakit/pdf-react/search";
 import { PdfThumbnails } from "@zealakit/pdf-react/thumbnails";
+import {
+  HTML_PAPER_FORMATS,
+  HTML_PRESETS,
+  type HtmlPaperFormat,
+  type HtmlPresetId,
+} from "../../shared/html-presets.js";
 import {
   buildSelfSignedX509WithSpki,
   formatBytes,
@@ -100,23 +108,49 @@ async function generateEphemeralP256KeyMaterial(): Promise<{
   };
 }
 
-const DEFAULT_HTML = `<article style="font-family: sans-serif; color: #0f172a; padding: 12px;">
-  <h1 style="color: #1d4ed8; margin-bottom: 8px;">Báo cáo Kỹ thuật Vector HTML-to-PDF</h1>
-  <p style="margin-bottom: 12px;">Xuất PDF chuẩn vector với đầy đủ dấu Tiếng Việt (ă, â, đ, ê, ô, ơ, ư) và bảng biểu linh hoạt.</p>
-  <table style="width: 100%; border-collapse: collapse;">
-    <thead>
-      <tr style="background: #e2e8f0;">
-        <th style="padding: 8px; text-align: left;">Thành phần</th>
-        <th style="padding: 8px; text-align: left;">Động cơ</th>
-        <th style="padding: 8px; text-align: left;">Trạng thái</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr><td style="padding: 8px;">Core &amp; Diff</td><td style="padding: 8px;">Rust / Wasm</td><td style="padding: 8px;">Sẵn sàng</td></tr>
-      <tr><td style="padding: 8px;">PAdES Sign</td><td style="padding: 8px;">ECDSA P-256</td><td style="padding: 8px;">Xác thực</td></tr>
-    </tbody>
-  </table>
-</article>`;
+type HtmlReportMeta = {
+  readonly pageCount: number;
+  readonly warnings: readonly HtmlToPdfWarning[];
+  readonly pageWidthPt: number;
+  readonly pageHeightPt: number;
+  readonly paper: HtmlPaperFormat;
+  readonly orientation: "portrait" | "landscape";
+};
+
+function PdfTextLayer({
+  spans,
+  scale,
+}: {
+  readonly spans: readonly PdfTextSpan[];
+  readonly scale: number;
+}) {
+  const orderedSpans = useMemo(() => {
+    return [...spans].sort((a, b) => {
+      const dy = b.rectPt.y - a.rectPt.y;
+      if (Math.abs(dy) > 2) return dy;
+      return a.rectPt.x - b.rectPt.x;
+    });
+  }, [spans]);
+
+  if (orderedSpans.length === 0) return null;
+  return (
+    <div className="pdf-text-layer" aria-label="Selectable PDF text">
+      {orderedSpans.map((span) => (
+        <span
+          key={`${span.charOffsetStart}-${span.charOffsetEnd}-${span.rectPt.x}-${span.rectPt.y}`}
+          style={{
+            left: `${span.rectPt.x * scale}px`,
+            bottom: `${(span.rectPt.y - span.fontSizePt * 0.18) * scale}px`,
+            height: `${Math.max(8, span.fontSizePt * 1.15 * scale)}px`,
+            fontSize: `${Math.max(6, span.fontSizePt * scale)}px`,
+          }}
+        >
+          {span.text}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 function PdfCanvasPage({
   pdfBytes,
@@ -184,7 +218,7 @@ export function App() {
   const [fitWidth, setFitWidth] = useState(true);
   const [manualZoom, setManualZoom] = useState(1);
   const [viewerWidthPx, setViewerWidthPx] = useState(640);
-  const [searchQuery, setSearchQuery] = useState("Lorem");
+  const [searchQuery, setSearchQuery] = useState("");
   const [matches, setMatches] = useState<readonly PdfSearchMatch[]>([]);
   const [status, setStatus] = useState("Loading _sample/sample (1).pdf…");
 
@@ -201,8 +235,19 @@ export function App() {
   const editorStageRef = useRef<HTMLDivElement | null>(null);
 
   // HTML + Diff state
-  const [htmlInput, setHtmlInput] = useState(DEFAULT_HTML);
+  const [htmlPreset, setHtmlPreset] = useState<HtmlPresetId>("basic");
+  const [htmlPaper, setHtmlPaper] = useState<HtmlPaperFormat>("A4");
+  const [htmlOrientation, setHtmlOrientation] = useState<
+    "portrait" | "landscape"
+  >("portrait");
+  const [htmlShowHeaderFooter, setHtmlShowHeaderFooter] = useState(true);
+  const [htmlInput, setHtmlInput] = useState(HTML_PRESETS.basic.html);
   const [htmlPdfBytes, setHtmlPdfBytes] = useState<Uint8Array | null>(null);
+  const [htmlReportMeta, setHtmlReportMeta] = useState<HtmlReportMeta | null>(
+    null,
+  );
+  const [htmlPageIndex, setHtmlPageIndex] = useState(0);
+  const [htmlRenderAllPages, setHtmlRenderAllPages] = useState(false);
   const [exportedText, setExportedText] = useState<{
     readonly kind: "html" | "md";
     readonly content: string;
@@ -257,7 +302,7 @@ export function App() {
       setSelectedNoteId(null);
       const [info, texts, outl, annots, ocgs] = await Promise.all([
         inspectPdf(bytes),
-        extractText(bytes, { includeSpans: false }),
+        extractText(bytes, { includeSpans: true }),
         extractOutline(bytes),
         getAnnotations(bytes),
         getLayers(bytes),
@@ -498,14 +543,40 @@ export function App() {
   }, [pdfBytes, pdfLabel, loadPdfDocument]);
 
   const runHtmlToPdf = useCallback(async () => {
+    const paperSpec = HTML_PAPER_FORMATS[htmlPaper];
     const rep = await convertHtmlToPdfWithReport(htmlInput, {
-      title: "Vector HTML Report",
+      title: `Vector HTML Report (${htmlPaper})`,
+      pageSize: paperSpec.pageSize,
+      orientation: htmlOrientation,
+      marginsPt:
+        htmlPaper === "A5"
+          ? { top: 36, right: 28, bottom: 36, left: 28 }
+          : { top: 44, right: 40, bottom: 44, left: 40 },
+      headerText: htmlShowHeaderFooter
+        ? `Zealakit PDF · ${htmlPaper} ${htmlOrientation}`
+        : undefined,
+      footerText: htmlShowHeaderFooter
+        ? "Auto Pagination Test · Page {{page}} / {{totalPages}}"
+        : undefined,
     });
+    const insp = await inspectPdf(rep.pdfBytes);
+    const firstPage = insp.pages[0];
+    setDiffResult(null);
+    setDiffRevisedBytes(null);
     setHtmlPdfBytes(rep.pdfBytes);
+    setHtmlPageIndex(0);
+    setHtmlReportMeta({
+      pageCount: rep.pageCount,
+      warnings: rep.warnings,
+      pageWidthPt: Math.round(firstPage?.widthPt ?? 0),
+      pageHeightPt: Math.round(firstPage?.heightPt ?? 0),
+      paper: htmlPaper,
+      orientation: htmlOrientation,
+    });
     setStatus(
-      `HTML-to-PDF: ${rep.pageCount} page(s), ${formatBytes(rep.pdfBytes.byteLength)}, ${rep.warnings.length} warning(s)`,
+      `HTML-to-PDF (${htmlPaper} ${htmlOrientation}): ${rep.pageCount} page(s), ${Math.round(firstPage?.widthPt ?? 0)}×${Math.round(firstPage?.heightPt ?? 0)} pt, ${formatBytes(rep.pdfBytes.byteLength)}, ${rep.warnings.length} warning(s)`,
     );
-  }, [htmlInput]);
+  }, [htmlInput, htmlPaper, htmlOrientation, htmlShowHeaderFooter]);
 
   const runRevisionDiff = useCallback(async () => {
     const { basePdf, revisedPdf } = await generateDiffPairPdfs(generatePdf);
@@ -565,8 +636,9 @@ export function App() {
   }, [pdfBytes, currentPage, pdfLabel, loadPdfDocument]);
 
   const pageMatches = matches.filter((m) => m.pageIndex === currentPage);
-  const pageText =
-    pageTexts.find((p) => p.pageIndex === currentPage)?.text ?? "";
+  const currentPageText = pageTexts.find((p) => p.pageIndex === currentPage);
+  const pageText = currentPageText?.text ?? "";
+  const pageSpans = currentPageText?.spans ?? [];
   const pageAnnotations = annotations.filter(
     (a) => a.pageIndex === currentPage,
   );
@@ -799,12 +871,15 @@ export function App() {
               <PdfViewport>
                 <PdfPage pageIndex={currentPage} className="page-stage">
                   {pdfBytes && (
-                    <PdfCanvasPage
-                      pdfBytes={pdfBytes}
-                      pageIndex={currentPage}
-                      scale={activeZoom}
-                      hiddenLayerIds={hiddenLayerIds}
-                    />
+                    <>
+                      <PdfCanvasPage
+                        pdfBytes={pdfBytes}
+                        pageIndex={currentPage}
+                        scale={activeZoom}
+                        hiddenLayerIds={hiddenLayerIds}
+                      />
+                      <PdfTextLayer spans={pageSpans} scale={activeZoom} />
+                    </>
                   )}
                   {pageMatches.flatMap((m) =>
                     m.rectsPt.map((r) => (
@@ -917,11 +992,16 @@ export function App() {
                   onPointerUp={() => void handleStagePointerUp()}
                 >
                   {pdfBytes && (
-                    <PdfCanvasPage
-                      pdfBytes={pdfBytes}
-                      pageIndex={currentPage}
-                      scale={activeZoom}
-                    />
+                    <>
+                      <PdfCanvasPage
+                        pdfBytes={pdfBytes}
+                        pageIndex={currentPage}
+                        scale={activeZoom}
+                      />
+                      {editorTool === "select" && (
+                        <PdfTextLayer spans={pageSpans} scale={activeZoom} />
+                      )}
+                    </>
                   )}
 
                   {pageAnnotations.map((a, idx) =>
@@ -1073,12 +1153,93 @@ export function App() {
       {tab === "html-diff" && (
         <section className="split-layout">
           <div className="panel rail">
-            <h2>HTML-to-PDF (Latin + Vietnamese)</h2>
+            <h2>HTML-to-PDF (A4 / A5 · Auto Page Break)</h2>
+
+            <div className="toolbar-row">
+              {(Object.keys(HTML_PRESETS) as readonly HtmlPresetId[]).map(
+                (id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    data-active={htmlPreset === id}
+                    onClick={() => {
+                      setHtmlPreset(id);
+                      setHtmlInput(HTML_PRESETS[id].html);
+                    }}
+                  >
+                    {HTML_PRESETS[id].label}
+                  </button>
+                ),
+              )}
+            </div>
+
+            <div className="toolbar-row">
+              {(
+                Object.keys(HTML_PAPER_FORMATS) as readonly HtmlPaperFormat[]
+              ).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  data-active={htmlPaper === fmt}
+                  onClick={() => setHtmlPaper(fmt)}
+                >
+                  {HTML_PAPER_FORMATS[fmt].label}
+                </button>
+              ))}
+              <button
+                type="button"
+                data-active={htmlOrientation === "portrait"}
+                onClick={() => setHtmlOrientation("portrait")}
+              >
+                Portrait
+              </button>
+              <button
+                type="button"
+                data-active={htmlOrientation === "landscape"}
+                onClick={() => setHtmlOrientation("landscape")}
+              >
+                Landscape
+              </button>
+              <button
+                type="button"
+                data-active={htmlShowHeaderFooter}
+                onClick={() => setHtmlShowHeaderFooter((v) => !v)}
+              >
+                {htmlShowHeaderFooter
+                  ? "Header/Footer: On"
+                  : "Header/Footer: Off"}
+              </button>
+            </div>
+
             <textarea
-              rows={10}
+              rows={12}
               value={htmlInput}
               onChange={(e) => setHtmlInput(e.target.value)}
             />
+
+            {htmlReportMeta && (
+              <div className="pill-row">
+                <span className="pill pill-good">
+                  {htmlReportMeta.paper} {htmlReportMeta.orientation}:{" "}
+                  {htmlReportMeta.pageWidthPt}×{htmlReportMeta.pageHeightPt} pt
+                </span>
+                <span className="pill">Pages: {htmlReportMeta.pageCount}</span>
+                <span className="pill">
+                  Warnings: {htmlReportMeta.warnings.length}
+                </span>
+              </div>
+            )}
+
+            {htmlReportMeta && htmlReportMeta.warnings.length > 0 && (
+              <pre className="text-preview">
+                {htmlReportMeta.warnings
+                  .map(
+                    (w) =>
+                      `[${w.code}] ${w.message}${w.target ? ` (${w.target})` : ""}`,
+                  )
+                  .join("\n")}
+              </pre>
+            )}
             <div className="toolbar-row">
               <button
                 type="button"
@@ -1173,7 +1334,49 @@ export function App() {
             )}
           </div>
           <div className="panel">
-            <h2>Rendered Output / Visual Diff Overlay</h2>
+            <div
+              className="toolbar-row"
+              style={{ justifyContent: "space-between", marginBottom: 10 }}
+            >
+              <h2 style={{ margin: 0 }}>
+                Rendered Output / Visual Diff Overlay
+              </h2>
+              {!diffRevisedBytes && htmlPdfBytes && htmlReportMeta && (
+                <div className="toolbar-row">
+                  <button
+                    type="button"
+                    disabled={htmlRenderAllPages || htmlPageIndex <= 0}
+                    onClick={() => setHtmlPageIndex((p) => Math.max(0, p - 1))}
+                  >
+                    Prev
+                  </button>
+                  <span className="pill">
+                    Page {htmlPageIndex + 1} / {htmlReportMeta.pageCount}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={
+                      htmlRenderAllPages ||
+                      htmlPageIndex >= htmlReportMeta.pageCount - 1
+                    }
+                    onClick={() =>
+                      setHtmlPageIndex((p) =>
+                        Math.min(htmlReportMeta.pageCount - 1, p + 1),
+                      )
+                    }
+                  >
+                    Next
+                  </button>
+                  <button
+                    type="button"
+                    data-active={htmlRenderAllPages}
+                    onClick={() => setHtmlRenderAllPages((v) => !v)}
+                  >
+                    {htmlRenderAllPages ? "Single Page" : "Show All Pages"}
+                  </button>
+                </div>
+              )}
+            </div>
             <div className="pdf-scroll-box">
               <div className="page-stage">
                 {diffRevisedBytes ? (
@@ -1192,11 +1395,39 @@ export function App() {
                     )}
                   </>
                 ) : htmlPdfBytes ? (
-                  <PdfCanvasPage
-                    pdfBytes={htmlPdfBytes}
-                    pageIndex={0}
-                    scale={0.95}
-                  />
+                  htmlRenderAllPages && htmlReportMeta ? (
+                    <div className="rail" style={{ gap: 16 }}>
+                      {Array.from(
+                        { length: htmlReportMeta.pageCount },
+                        (_, idx) => (
+                          <div key={idx}>
+                            <div
+                              style={{
+                                fontSize: 12,
+                                color: "#475569",
+                                marginBottom: 4,
+                              }}
+                            >
+                              Page {idx + 1} of {htmlReportMeta.pageCount} (
+                              {htmlReportMeta.paper}{" "}
+                              {htmlReportMeta.orientation})
+                            </div>
+                            <PdfCanvasPage
+                              pdfBytes={htmlPdfBytes}
+                              pageIndex={idx}
+                              scale={0.9}
+                            />
+                          </div>
+                        ),
+                      )}
+                    </div>
+                  ) : (
+                    <PdfCanvasPage
+                      pdfBytes={htmlPdfBytes}
+                      pageIndex={htmlPageIndex}
+                      scale={0.95}
+                    />
+                  )
                 ) : (
                   <div style={{ padding: 32, color: "#334155" }}>
                     Click Convert HTML or Run Revision Diff.

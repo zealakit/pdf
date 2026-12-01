@@ -30,6 +30,7 @@ fn ec_pdf_36_ocr_text_layer_searchable_and_bounds_checked() {
             pagination: None,
         }],
         fonts: None,
+        ..Default::default()
     })
     .expect("generate stub pdf");
 
@@ -121,6 +122,7 @@ fn ec_pdf_37_ocg_layers_detection_and_pdfa_2b_validation() {
             pagination: None,
         }],
         fonts: None,
+        ..Default::default()
     })
     .expect("generate pdf");
 

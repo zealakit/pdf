@@ -21,6 +21,16 @@ export type {
   PdfSigner,
 } from "./webcrypto.js";
 export { createWebCryptoSigner, ensureEcdsaDerSignature } from "./webcrypto.js";
+export {
+  createExternalKmsSigner,
+  createGoogleCloudKmsSigner,
+  createPkcs12Signer,
+  resolveAiaCertificateChain,
+  type ExternalKmsSignerOptions,
+  type GoogleCloudKmsSignerOptions,
+  type Pkcs12SignerOptions,
+  type ResolveAiaChainOptions,
+} from "./providers.js";
 
 export type PdfTimestampAuthority = {
   readonly url?: string | undefined;
@@ -44,8 +54,32 @@ export type SignPdfOptions = PdfCallOptions & {
         readonly label?: string | undefined;
       }
     | undefined;
-  readonly padesLevel?: "B-B" | "B-T" | undefined;
+  readonly padesLevel?: "B-B" | "B-T" | "B-LT" | "B-LTA" | undefined;
   readonly timestampAuthority?: PdfTimestampAuthority | undefined;
+  readonly validationData?: AddSignatureValidationDataOptions | undefined;
+  readonly placeholderBytes?: number | undefined;
+};
+
+export type AddSignatureValidationDataOptions = PdfCallOptions & {
+  readonly password?: string | undefined;
+  readonly certificates?: readonly Uint8Array[] | undefined;
+  readonly ocspResponses?: readonly Uint8Array[] | undefined;
+  readonly crls?: readonly Uint8Array[] | undefined;
+  readonly updateVri?: boolean | undefined;
+};
+
+export type AddDocumentTimestampOptions = PdfCallOptions & {
+  readonly password?: string | undefined;
+  readonly timestampAuthority: PdfTimestampAuthority;
+  readonly hashAlgorithm?: PdfHashAlgorithm | undefined;
+  readonly placeholderBytes?: number | undefined;
+};
+
+export type FinalizePadesArchivalOptions = PdfCallOptions & {
+  readonly password?: string | undefined;
+  readonly validationData?: AddSignatureValidationDataOptions | undefined;
+  readonly timestampAuthority: PdfTimestampAuthority;
+  readonly hashAlgorithm?: PdfHashAlgorithm | undefined;
   readonly placeholderBytes?: number | undefined;
 };
 
@@ -63,8 +97,10 @@ export type PdfSignatureVerificationItem = {
   readonly signatureValid: boolean;
   readonly coversWholeDocument: boolean;
   readonly modifiedAfterSigning: boolean;
-  readonly padesLevel: "B-B" | "B-T" | "unknown";
+  readonly padesLevel: "B-B" | "B-T" | "B-LT" | "B-LTA" | "unknown";
   readonly hasTimestampToken: boolean;
+  readonly hasValidationData?: boolean | undefined;
+  readonly hasDocumentTimestamp?: boolean | undefined;
   readonly signedAtIso: string | null;
   readonly signer: {
     readonly subject: string;
@@ -137,46 +173,61 @@ function validateTsaUrl(rawUrl: string): URL {
 
 async function fetchRfc3161Timestamp(
   tsa: PdfTimestampAuthority,
-  signatureBytes: Uint8Array,
+  dataOrDigest: Uint8Array,
   hashAlgorithm: PdfHashAlgorithm,
   signal?: AbortSignal,
+  isPrehashedDigest = false,
 ): Promise<Uint8Array> {
   if (tsa.requestTimestamp) {
-    return tsa.requestTimestamp(signatureBytes);
+    return tsa.requestTimestamp(dataOrDigest);
   }
   if (!tsa.url) {
     throw new PdfError(
-      "PDF4010_SIGNATURE_INVALID",
+      "PDF4014_TIMESTAMP_FAILED",
       "runtime",
-      "PAdES-B-T requested without timestampAuthority.url or requestTimestamp",
+      "Timestamp requested without timestampAuthority.url or requestTimestamp",
       true,
     );
   }
   const url = validateTsaUrl(tsa.url);
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) {
-    throw new PdfError(
-      "PDF4010_SIGNATURE_INVALID",
-      "runtime",
-      "SubtleCrypto is required for RFC 3161 timestamping",
-      false,
+  let hash: Uint8Array;
+  if (isPrehashedDigest) {
+    hash = dataOrDigest;
+  } else {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) {
+      throw new PdfError(
+        "PDF4014_TIMESTAMP_FAILED",
+        "runtime",
+        "SubtleCrypto is required for RFC 3161 timestamping",
+        false,
+      );
+    }
+    const sigCopy = new Uint8Array(dataOrDigest.length);
+    sigCopy.set(dataOrDigest);
+    hash = new Uint8Array(
+      await subtle.digest({ name: hashAlgorithm }, sigCopy.buffer),
     );
   }
-  const sigCopy = new Uint8Array(signatureBytes.length);
-  sigCopy.set(signatureBytes);
-  const hash = new Uint8Array(
-    await subtle.digest({ name: hashAlgorithm }, sigCopy.buffer),
-  );
-  // Minimal RFC 3161 TimeStampReq DER: SEQUENCE { INTEGER 1, SEQUENCE { SEQUENCE { OID sha256, NULL }, OCTET STRING hash }, BOOLEAN true }
-  const oidSha256 = new Uint8Array([
-    0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
-  ]);
-  const algId = new Uint8Array(2 + oidSha256.length + 2);
+  // RFC 3161 TimeStampReq DER with matching hash algorithm OID
+  const oidBytes =
+    hashAlgorithm === "SHA-384"
+      ? new Uint8Array([
+          0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02,
+        ])
+      : hashAlgorithm === "SHA-512"
+        ? new Uint8Array([
+            0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03,
+          ])
+        : new Uint8Array([
+            0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
+          ]);
+  const algId = new Uint8Array(2 + oidBytes.length + 2);
   algId[0] = 0x30;
-  algId[1] = oidSha256.length + 2;
-  algId.set(oidSha256, 2);
-  algId[2 + oidSha256.length] = 0x05;
-  algId[3 + oidSha256.length] = 0x00;
+  algId[1] = oidBytes.length + 2;
+  algId.set(oidBytes, 2);
+  algId[2 + oidBytes.length] = 0x05;
+  algId[3 + oidBytes.length] = 0x00;
 
   const octet = new Uint8Array(2 + hash.length);
   octet[0] = 0x04;
@@ -261,7 +312,7 @@ export async function signPdfCryptographic(
     }>(
       "signPrepare",
       {
-        handleId: handle.id,
+        handleId: Number(handle.id),
         options: {
           leafCertDerHex: bytesToHex(leafCert),
           hashAlgorithm,
@@ -288,7 +339,7 @@ export async function signPdfCryptographic(
         throw err;
       }
       throw new PdfError(
-        "PDF4010_SIGNATURE_INVALID",
+        "PDF4013_SIGNER_FAILED",
         "runtime",
         err instanceof Error ? err.message : "Signer callback failed",
         true,
@@ -296,12 +347,17 @@ export async function signPdfCryptographic(
     }
 
     let timestampTokenDerHex: string | undefined;
-    if (options.padesLevel === "B-T" || options.timestampAuthority) {
+    const needsSigTimestamp =
+      options.padesLevel === "B-T" ||
+      options.padesLevel === "B-LT" ||
+      options.padesLevel === "B-LTA" ||
+      options.timestampAuthority !== undefined;
+    if (needsSigTimestamp) {
       if (!options.timestampAuthority) {
         throw new PdfError(
-          "PDF4010_SIGNATURE_INVALID",
+          "PDF4014_TIMESTAMP_FAILED",
           "runtime",
-          "timestampAuthority is required for PAdES-B-T",
+          `timestampAuthority is required for PAdES-${options.padesLevel ?? "B-T"}`,
           true,
         );
       }
@@ -317,7 +373,7 @@ export async function signPdfCryptographic(
     const chainHex = options.signer.certificateChainDer.map((c) =>
       bytesToHex(c),
     );
-    return await schedulePdfOp<Uint8Array>(
+    let signedBytes = await schedulePdfOp<Uint8Array>(
       "signFinalize",
       {
         pdfBytes: prepared.bytes,
@@ -335,11 +391,179 @@ export async function signPdfCryptographic(
       2,
       options.signal,
     );
+
+    if (options.padesLevel === "B-LT" || options.padesLevel === "B-LTA") {
+      signedBytes = await addSignatureValidationData(signedBytes, {
+        ...options.validationData,
+        password: options.password,
+        certificates:
+          options.validationData?.certificates ??
+          options.signer.certificateChainDer,
+        signal: options.signal,
+      });
+    }
+    if (options.padesLevel === "B-LTA") {
+      if (!options.timestampAuthority) {
+        throw new PdfError(
+          "PDF4014_TIMESTAMP_FAILED",
+          "runtime",
+          "PAdES-B-LTA requires timestampAuthority.",
+          true,
+        );
+      }
+      signedBytes = await addDocumentTimestamp(signedBytes, {
+        password: options.password,
+        timestampAuthority: options.timestampAuthority,
+        hashAlgorithm,
+        placeholderBytes: options.placeholderBytes,
+        signal: options.signal,
+      });
+    }
+    return signedBytes;
   } finally {
     if (owned) {
       await owned.dispose();
     }
   }
+}
+
+export async function addSignatureValidationData(
+  input: PdfInput | PdfDocumentHandle,
+  options?: AddSignatureValidationDataOptions,
+): Promise<Uint8Array> {
+  let owned: PdfDocumentHandle | null = null;
+  try {
+    const handle = isDocumentHandle(input)
+      ? input
+      : await openPdf(input, {
+          password: options?.password,
+          signal: options?.signal,
+          limits: options?.limits,
+        });
+    if (!isDocumentHandle(input)) {
+      owned = handle;
+    }
+
+    return await schedulePdfOp<Uint8Array>(
+      "appendDss",
+      {
+        handleId: Number(handle.id),
+        options: {
+          certificatesDerHex: (options?.certificates ?? []).map(bytesToHex),
+          ocspResponsesDerHex: (options?.ocspResponses ?? []).map(bytesToHex),
+          crlsDerHex: (options?.crls ?? []).map(bytesToHex),
+          updateVri: options?.updateVri ?? true,
+        },
+      },
+      2,
+      options?.signal,
+    );
+  } finally {
+    if (owned) {
+      await owned.dispose();
+    }
+  }
+}
+
+export async function addDocumentTimestamp(
+  input: PdfInput | PdfDocumentHandle,
+  options: AddDocumentTimestampOptions,
+): Promise<Uint8Array> {
+  let owned: PdfDocumentHandle | null = null;
+  try {
+    const handle = isDocumentHandle(input)
+      ? input
+      : await openPdf(input, {
+          password: options.password,
+          signal: options.signal,
+          limits: options.limits,
+        });
+    if (!isDocumentHandle(input)) {
+      owned = handle;
+    }
+
+    const hashAlgorithm = options.hashAlgorithm ?? "SHA-256";
+    const prepared = await schedulePdfOp<{
+      readonly bytes: Uint8Array;
+      readonly meta: {
+        readonly byteRange: readonly [number, number, number, number];
+        readonly digestHex: string;
+        readonly placeholderBytes: number;
+      };
+    }>(
+      "docTimestampPrepare",
+      {
+        handleId: Number(handle.id),
+        options: {
+          hashAlgorithm,
+          placeholderBytes: options.placeholderBytes,
+        },
+      },
+      2,
+      options.signal,
+    );
+
+    const precomputedDigest = hexToBytesLocal(prepared.meta.digestHex);
+
+    let token: Uint8Array;
+    try {
+      token = await fetchRfc3161Timestamp(
+        options.timestampAuthority,
+        precomputedDigest,
+        hashAlgorithm,
+        options.signal,
+        true,
+      );
+    } catch (err) {
+      if (err instanceof PdfError) {
+        throw err;
+      }
+      throw new PdfError(
+        "PDF4014_TIMESTAMP_FAILED",
+        "runtime",
+        `Document timestamp failed: ${err instanceof Error ? err.message : String(err)}`,
+        true,
+      );
+    }
+
+    return await schedulePdfOp<Uint8Array>(
+      "docTimestampFinalize",
+      {
+        pdfBytes: prepared.bytes,
+        options: {
+          byteRange: prepared.meta.byteRange,
+          placeholderBytes: prepared.meta.placeholderBytes,
+          timestampTokenDerHex: bytesToHex(token),
+        },
+      },
+      2,
+      options.signal,
+    );
+  } finally {
+    if (owned) {
+      await owned.dispose();
+    }
+  }
+}
+
+export async function finalizePadesArchival(
+  input: PdfInput | PdfDocumentHandle,
+  options: FinalizePadesArchivalOptions,
+): Promise<Uint8Array> {
+  const withDss = await addSignatureValidationData(input, {
+    ...options.validationData,
+    password: options.password,
+    signal: options.signal,
+    limits: options.limits,
+  });
+  return addDocumentTimestamp(withDss, {
+    password: options.password,
+    timestampAuthority: options.timestampAuthority,
+    hashAlgorithm: options.hashAlgorithm,
+    placeholderBytes: options.placeholderBytes,
+    signal: options.signal,
+    limits: options.limits,
+  });
 }
 
 type ExtractedSigRaw = {
@@ -350,6 +574,8 @@ type ExtractedSigRaw = {
   readonly coversWholeDocument: boolean;
   readonly modifiedAfterSigning: boolean;
   readonly hasTimestampToken: boolean;
+  readonly hasValidationData?: boolean | undefined;
+  readonly hasDocumentTimestamp?: boolean | undefined;
   readonly signedAtIso: string | null;
   readonly hashAlgorithm: string;
   readonly signatureAlgorithm: string;
@@ -388,7 +614,7 @@ export async function verifyPdfSignatures(
 
     const rawSigs = await schedulePdfOp<readonly ExtractedSigRaw[]>(
       "verifySignaturesInspect",
-      { handleId: handle.id },
+      { handleId: Number(handle.id) },
       2,
       options?.signal,
     );
@@ -431,11 +657,16 @@ export async function verifyPdfSignatures(
         trustStatus = matched ? "trusted" : "unknown";
       }
 
-      const padesLevel: "B-B" | "B-T" | "unknown" = raw.hasTimestampToken
-        ? "B-T"
-        : raw.subFilter === "ETSI.CAdES.detached"
-          ? "B-B"
-          : "unknown";
+      const padesLevel: "B-B" | "B-T" | "B-LT" | "B-LTA" | "unknown" =
+        raw.hasDocumentTimestamp && raw.hasValidationData
+          ? "B-LTA"
+          : raw.hasValidationData && raw.hasTimestampToken
+            ? "B-LT"
+            : raw.hasTimestampToken
+              ? "B-T"
+              : raw.subFilter === "ETSI.CAdES.detached"
+                ? "B-B"
+                : "unknown";
 
       signatures.push({
         fieldName: raw.fieldName,
@@ -447,6 +678,8 @@ export async function verifyPdfSignatures(
         modifiedAfterSigning: raw.modifiedAfterSigning,
         padesLevel,
         hasTimestampToken: raw.hasTimestampToken,
+        hasValidationData: raw.hasValidationData,
+        hasDocumentTimestamp: raw.hasDocumentTimestamp,
         signedAtIso: raw.signedAtIso,
         signer: raw.signer
           ? {

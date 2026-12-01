@@ -8,6 +8,16 @@ export type PdfDomain =
 export type PdfInput = Uint8Array | ArrayBuffer | Blob | File;
 export type PdfPageRotation = 0 | 90 | 180 | 270;
 
+export type PdfErrorCategory =
+  | "runtime"
+  | "parse"
+  | "security"
+  | "extract"
+  | "manipulate"
+  | "signature"
+  | "render"
+  | "ui";
+
 export type PdfErrorCode =
   | "PDF1001_EMPTY_OR_TRUNCATED"
   | "PDF1002_INPUT_TOO_LARGE"
@@ -38,6 +48,10 @@ export type PdfErrorCode =
   | "PDF4010_SIGNATURE_INVALID"
   | "PDF4011_OCR_ALIGNMENT_INVALID"
   | "PDF4012_ARCHIVAL_VIOLATION"
+  | "PDF4013_SIGNER_FAILED"
+  | "PDF4014_TIMESTAMP_FAILED"
+  | "PDF4015_REVOCATION_FAILED"
+  | "PDF4016_CERT_CHAIN_INVALID"
   | "PDF5001_RENDER_FAILED"
   | "PDF5002_CANVAS_AREA_EXCEEDED"
   | "PDF5003_FONT_LOAD_FAILED"
@@ -46,9 +60,34 @@ export type PdfErrorCode =
 
 export type PdfErrorDetails = Readonly<Record<string, unknown>>;
 
+function inferErrorCategory(
+  code: PdfErrorCode,
+  domain: PdfDomain,
+): PdfErrorCategory {
+  if (
+    code === "PDF2001_PASSWORD_REQUIRED" ||
+    code === "PDF2002_INVALID_PASSWORD" ||
+    code === "PDF2003_PERMISSION_DENIED"
+  ) {
+    return "security";
+  }
+  if (
+    code === "PDF4009_SIGNATURE_SIZE_EXCEEDED" ||
+    code === "PDF4010_SIGNATURE_INVALID" ||
+    code === "PDF4013_SIGNER_FAILED" ||
+    code === "PDF4014_TIMESTAMP_FAILED" ||
+    code === "PDF4015_REVOCATION_FAILED" ||
+    code === "PDF4016_CERT_CHAIN_INVALID"
+  ) {
+    return "signature";
+  }
+  return domain;
+}
+
 export class PdfError extends Error {
   readonly code: PdfErrorCode;
   readonly domain: PdfDomain;
+  readonly category: PdfErrorCategory;
   readonly recoverable: boolean;
   readonly details: PdfErrorDetails;
 
@@ -58,14 +97,20 @@ export class PdfError extends Error {
     message: string,
     recoverable = false,
     details: PdfErrorDetails = {},
+    category?: PdfErrorCategory,
   ) {
     super(message);
     this.name = "PdfError";
     this.code = code;
     this.domain = domain;
+    this.category = category ?? inferErrorCategory(code, domain);
     this.recoverable = recoverable;
     this.details = Object.freeze({ ...details });
   }
+}
+
+export function isPdfError(value: unknown): value is PdfError {
+  return value instanceof PdfError;
 }
 
 export type PdfWasmInitOptions = {
@@ -95,6 +140,7 @@ export type PdfRuntimeConfig = {
 
 export type PdfOpenOptions = {
   readonly password?: string | undefined;
+  readonly allowEncryptedInspect?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly worker?: boolean | "auto" | undefined;
   readonly transferInput?: boolean | undefined;
@@ -106,13 +152,23 @@ export type PdfCallOptions = {
   readonly limits?: PdfSafetyLimits | undefined;
 };
 
+export type PdfEncryptionAlgorithm =
+  | "none"
+  | "RC4-40"
+  | "RC4-128"
+  | "AES-128"
+  | "AES-256";
+export type PdfAccessLevel = "none" | "user" | "owner";
+
 export type PdfPermissions = {
   readonly canPrint: boolean;
+  readonly canPrintHighQuality?: boolean | undefined;
   readonly canModify: boolean;
   readonly canCopy: boolean;
   readonly canAnnotate: boolean;
   readonly canFillForms: boolean;
   readonly canAssemble: boolean;
+  readonly canExtractForAccessibility?: boolean | undefined;
 };
 
 export type PdfRectPt = {
@@ -136,6 +192,16 @@ export type PdfMetadata = {
   readonly producer: string | null;
   readonly creationDate: string | null;
   readonly modDate: string | null;
+  readonly trapped?: "True" | "False" | "Unknown" | null | undefined;
+  readonly language?: string | null | undefined;
+};
+
+export type PdfPageBoxes = {
+  readonly mediaBox: PdfRectPt;
+  readonly cropBox: PdfRectPt;
+  readonly bleedBox: PdfRectPt | null;
+  readonly trimBox: PdfRectPt | null;
+  readonly artBox: PdfRectPt | null;
 };
 
 export type PdfPageHeuristic = {
@@ -145,6 +211,9 @@ export type PdfPageHeuristic = {
   readonly rotation: PdfPageRotation;
   readonly mediaBox: PdfRectPt;
   readonly cropBox: PdfRectPt;
+  readonly bleedBox?: PdfRectPt | null | undefined;
+  readonly trimBox?: PdfRectPt | null | undefined;
+  readonly artBox?: PdfRectPt | null | undefined;
   readonly charCount: number;
   readonly imageCount: number;
   readonly vectorOpCount: number;
@@ -157,6 +226,9 @@ export type PdfInspection = {
   readonly pageCount: number;
   readonly isEncrypted: boolean;
   readonly requiresPassword: boolean;
+  readonly encryptionAlgorithm?: PdfEncryptionAlgorithm | undefined;
+  readonly isAuthenticated?: boolean | undefined;
+  readonly accessLevel?: PdfAccessLevel | undefined;
   readonly repaired: boolean;
   readonly permissions: PdfPermissions;
   readonly hasAcroForm: boolean;
@@ -264,7 +336,46 @@ export type AcroFormFieldKind =
   | "checkbox"
   | "radio"
   | "dropdown"
-  | "listbox";
+  | "listbox"
+  | "signature";
+
+export type PdfFormWidgetPlacement = {
+  readonly pageIndex: number;
+  readonly rectPt: PdfRectPt;
+  readonly optionValue?: string | undefined;
+  readonly backgroundColor?: string | undefined;
+  readonly borderColor?: string | undefined;
+  readonly borderWidthPt?: number | undefined;
+};
+
+export type PdfFormFieldCreateSpec = {
+  readonly name: string;
+  readonly kind: AcroFormFieldKind;
+  readonly pageIndex?: number | undefined;
+  readonly rectPt?: PdfRectPt | undefined;
+  readonly widgets?: readonly PdfFormWidgetPlacement[] | undefined;
+  readonly required?: boolean | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly defaultValue?: string | boolean | readonly string[] | undefined;
+  readonly options?: readonly string[] | undefined;
+  readonly maxLength?: number | undefined;
+  readonly fontSizePt?: number | undefined;
+};
+
+export type CreateFormFieldsOptions = PdfCallOptions & {
+  readonly fields: readonly PdfFormFieldCreateSpec[];
+  readonly flatten?: boolean | undefined;
+  readonly subsetFonts?: boolean | undefined;
+  readonly fonts?: Readonly<Record<string, FontSource>> | undefined;
+  readonly fontLoader?: FontLoader | undefined;
+};
+
+export type PdfEncryptionOptions = PdfCallOptions & {
+  readonly algorithm: Exclude<PdfEncryptionAlgorithm, "none">;
+  readonly userPassword?: string | undefined;
+  readonly ownerPassword: string;
+  readonly permissions?: Partial<PdfPermissions> | undefined;
+};
 
 export type AcroFormField = {
   readonly name: string;
@@ -290,6 +401,7 @@ export type FontLoader = (
 export type FillFormOptions = PdfCallOptions & {
   readonly values: FormFieldValues;
   readonly flatten?: boolean | undefined;
+  readonly subsetFonts?: boolean | undefined;
   readonly fonts?: Readonly<Record<string, FontSource>> | undefined;
   readonly fontLoader?: FontLoader | undefined;
 };
@@ -418,6 +530,7 @@ export type PdfContentPatch = {
 export type ApplyEditsOptions = PdfCallOptions & {
   readonly annotations?: readonly PdfAnnotationRecord[] | undefined;
   readonly deleteAnnotationIds?: readonly string[] | undefined;
+  readonly createFormFields?: readonly PdfFormFieldCreateSpec[] | undefined;
   readonly imageReplacements?: readonly PdfImageReplacement[] | undefined;
   readonly metadata?: Partial<PdfMetadata> | undefined;
   readonly redactions?: readonly PdfRedactionSpec[] | undefined;
@@ -429,10 +542,169 @@ export type ApplyEditsOptions = PdfCallOptions & {
     | undefined;
   readonly saveMode?: PdfSaveMode | undefined;
   readonly flatten?: boolean | undefined;
+  readonly subsetFonts?: boolean | undefined;
   readonly stripDangerousActions?: boolean | undefined;
   readonly fonts?: Readonly<Record<string, FontSource>> | undefined;
   readonly fontLoader?: FontLoader | undefined;
   readonly signDigest?: DigestSigner | undefined;
+};
+
+export type PdfWindingRule = "nonzero" | "evenodd";
+export type PdfBlendMode =
+  | "Normal"
+  | "Multiply"
+  | "Screen"
+  | "Overlay"
+  | "Darken"
+  | "Lighten"
+  | "ColorDodge"
+  | "ColorBurn"
+  | "HardLight"
+  | "SoftLight"
+  | "Difference"
+  | "Exclusion";
+
+export type PdfExtGStateSpec = {
+  readonly id: string;
+  readonly fillOpacity?: number | undefined;
+  readonly strokeOpacity?: number | undefined;
+  readonly blendMode?: PdfBlendMode | undefined;
+};
+
+export type PdfGradientStop = {
+  readonly offset: number;
+  readonly color: string;
+};
+
+export type PdfShadingSpec =
+  | {
+      readonly id: string;
+      readonly kind: "axial";
+      readonly x0: number;
+      readonly y0: number;
+      readonly x1: number;
+      readonly y1: number;
+      readonly stops: readonly PdfGradientStop[];
+    }
+  | {
+      readonly id: string;
+      readonly kind: "radial";
+      readonly x0: number;
+      readonly y0: number;
+      readonly r0: number;
+      readonly x1: number;
+      readonly y1: number;
+      readonly r1: number;
+      readonly stops: readonly PdfGradientStop[];
+    };
+
+export type PdfVectorDrawOp = {
+  readonly pathData: string;
+  readonly windingRule?: PdfWindingRule | undefined;
+  readonly flipY?: boolean | undefined;
+  readonly scale?: number | undefined;
+  readonly xPt?: number | undefined;
+  readonly yPt?: number | undefined;
+  readonly fillColor?: string | undefined;
+  readonly fillShadingId?: string | undefined;
+  readonly fillPatternId?: string | undefined;
+  readonly strokeColor?: string | undefined;
+  readonly strokeWidthPt?: number | undefined;
+  readonly extGStateId?: string | undefined;
+};
+
+export type PdfPatternSpec =
+  | {
+      readonly id: string;
+      readonly kind: "tiling";
+      readonly widthPt: number;
+      readonly heightPt: number;
+      readonly xStepPt?: number | undefined;
+      readonly yStepPt?: number | undefined;
+      readonly ops: readonly PdfVectorDrawOp[];
+    }
+  | {
+      readonly id: string;
+      readonly kind: "image";
+      readonly widthPt: number;
+      readonly heightPt: number;
+      readonly imageBytes: Uint8Array;
+    };
+
+export type PdfFormXObjectSpec = {
+  readonly id: string;
+  readonly bboxPt: PdfRectPt;
+  readonly ops: readonly PdfVectorDrawOp[];
+};
+
+export type PdfPathBuilder = {
+  readonly moveTo: (x: number, y: number) => PdfPathBuilder;
+  readonly lineTo: (x: number, y: number) => PdfPathBuilder;
+  readonly cubicCurveTo: (
+    cx1: number,
+    cy1: number,
+    cx2: number,
+    cy2: number,
+    x: number,
+    y: number,
+  ) => PdfPathBuilder;
+  readonly quadraticCurveTo: (
+    cx: number,
+    cy: number,
+    x: number,
+    y: number,
+  ) => PdfPathBuilder;
+  readonly closePath: () => PdfPathBuilder;
+  readonly svgPath: (d: string) => PdfPathBuilder;
+  readonly toSvgPathData: () => string;
+  readonly fill: (options?: {
+    readonly color?: string | undefined;
+    readonly windingRule?: PdfWindingRule | undefined;
+    readonly extGStateId?: string | undefined;
+  }) => PdfVectorDrawOp;
+  readonly stroke: (options?: {
+    readonly color?: string | undefined;
+    readonly strokeWidthPt?: number | undefined;
+    readonly extGStateId?: string | undefined;
+  }) => PdfVectorDrawOp;
+};
+
+export type PdfEmbeddedPagePlacement = {
+  readonly sourcePageIndex: number;
+  readonly targetPageIndex: number;
+  readonly xPt?: number | undefined;
+  readonly yPt?: number | undefined;
+  readonly scale?: number | undefined;
+  readonly rotation?: PdfPageRotation | undefined;
+  readonly opacity?: number | undefined;
+  readonly layer?: "background" | "foreground" | undefined;
+};
+
+export type EmbedPdfPagesOptions = PdfCallOptions & {
+  readonly sourcePdf: PdfInput;
+  readonly sourcePassword?: string | undefined;
+  readonly placements: readonly PdfEmbeddedPagePlacement[];
+  readonly incremental?: boolean | undefined;
+};
+
+export type SetMetadataOptions = Partial<PdfMetadata> &
+  PdfOpenOptions & {
+    readonly incremental?: boolean | undefined;
+  };
+
+export type PdfTextMetrics = {
+  readonly widthPt: number;
+  readonly heightPt: number;
+  readonly ascentPt: number;
+  readonly descentPt: number;
+};
+
+export type MeasureTextOptions = {
+  readonly fontName?: string | undefined;
+  readonly fontBytes?: FontSource | undefined;
+  readonly fontSizePt: number;
+  readonly bold?: boolean | undefined;
+  readonly italic?: boolean | undefined;
 };
 
 export type PdfTextAlign = "left" | "center" | "right" | "justify";
@@ -569,6 +841,14 @@ export type PdfBlockSpec =
       readonly altText?: string | undefined;
       readonly pagination?: PdfPaginationPolicy | undefined;
     }
+  | {
+      readonly kind: "vector";
+      readonly widthPt: number;
+      readonly heightPt: number;
+      readonly ops?: readonly PdfVectorDrawOp[] | undefined;
+      readonly formXObjectId?: string | undefined;
+      readonly pagination?: PdfPaginationPolicy | undefined;
+    }
   | { readonly kind: "pageBreak" };
 
 export type GeneratePdfSpec = {
@@ -592,6 +872,11 @@ export type GeneratePdfSpec = {
   readonly footerText?: string | undefined;
   readonly pagination?: PdfPaginationPolicy | undefined;
   readonly blocks: readonly PdfBlockSpec[];
+  readonly extGStates?: readonly PdfExtGStateSpec[] | undefined;
+  readonly shadings?: readonly PdfShadingSpec[] | undefined;
+  readonly patterns?: readonly PdfPatternSpec[] | undefined;
+  readonly formXObjects?: readonly PdfFormXObjectSpec[] | undefined;
+  readonly subsetFonts?: boolean | undefined;
   readonly fonts?: Readonly<Record<string, FontSource>> | undefined;
   readonly fontLoader?: FontLoader | undefined;
 };
@@ -720,11 +1005,29 @@ export type PdfDocumentHandle = {
   readonly id: string;
   readonly pageCount: number;
   inspect(options?: PdfCallOptions): Promise<PdfInspection>;
+  authenticate?(
+    password: string,
+    options?: PdfCallOptions,
+  ): Promise<PdfInspection>;
+  reloadFromBytes?(
+    bytes: PdfInput,
+    options?: PdfOpenOptions,
+  ): Promise<PdfInspection>;
   extractOutline(options?: PdfCallOptions): Promise<readonly PdfOutlineNode[]>;
   extractText(options?: ExtractTextOptions): Promise<readonly PdfPageText[]>;
   search(options: SearchTextOptions): Promise<readonly PdfSearchMatch[]>;
   extractTables(options?: ExtractTablesOptions): Promise<readonly PdfTable[]>;
+  getMetadata?(options?: PdfCallOptions): Promise<PdfMetadata>;
+  setMetadata?(
+    metadata: Partial<PdfMetadata>,
+    options?: PdfCallOptions,
+  ): Promise<Uint8Array>;
+  getPageBoxes?(
+    pageIndex: number,
+    options?: PdfCallOptions,
+  ): Promise<PdfPageBoxes>;
   getFormFields(options?: PdfCallOptions): Promise<readonly AcroFormField[]>;
+  createFormFields?(options: CreateFormFieldsOptions): Promise<Uint8Array>;
   getAnnotations(
     options?: PdfCallOptions & {
       readonly pages?: readonly number[] | undefined;
@@ -748,6 +1051,9 @@ export type PdfDocumentHandle = {
   }>;
   fillForm(options: FillFormOptions): Promise<Uint8Array>;
   applyEditsAndExport(options: ApplyEditsOptions): Promise<Uint8Array>;
+  embedPdfPages?(options: EmbedPdfPagesOptions): Promise<Uint8Array>;
+  setEncryption?(options: PdfEncryptionOptions): Promise<Uint8Array>;
+  removeEncryption?(options?: PdfCallOptions): Promise<Uint8Array>;
   optimizePdf(options?: OptimizePdfOptions): Promise<OptimizePdfResult>;
   dispose(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;

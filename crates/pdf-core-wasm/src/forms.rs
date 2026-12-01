@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::decrypt::require_permission;
 use crate::fonts::{
-    check_glyph_coverage_and_subset, encode_text_as_hex_gids, resolve_font_bytes,
+    check_glyph_coverage_and_subset_with_mode, encode_text_as_hex_gids, resolve_font_bytes,
 };
 use crate::inspect::PdfRectPt;
 use crate::manipulate::{serialize_pdf, strip_dangerous_actions};
@@ -29,11 +29,48 @@ pub struct AcroFormFieldMeta {
     pub max_length: Option<usize>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfFormWidgetPlacementSpec {
+    pub page_index: usize,
+    pub rect_pt: PdfRectPt,
+    pub option_value: Option<String>,
+    pub background_color: Option<String>,
+    pub border_color: Option<String>,
+    pub border_width_pt: Option<f64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfFormFieldCreateSpec {
+    pub name: String,
+    pub kind: String,
+    pub page_index: Option<usize>,
+    pub rect_pt: Option<PdfRectPt>,
+    pub widgets: Option<Vec<PdfFormWidgetPlacementSpec>>,
+    pub required: Option<bool>,
+    pub read_only: Option<bool>,
+    pub default_value: Option<serde_json::Value>,
+    pub options: Option<Vec<String>>,
+    pub max_length: Option<usize>,
+    pub font_size_pt: Option<f64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateFormFieldsOpts {
+    pub fields: Vec<PdfFormFieldCreateSpec>,
+    pub flatten: Option<bool>,
+    pub subset_fonts: Option<bool>,
+    pub fonts: Option<BTreeMap<String, Vec<u8>>>,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FillFormOpts {
     pub values: BTreeMap<String, serde_json::Value>,
     pub flatten: Option<bool>,
+    pub subset_fonts: Option<bool>,
     pub fonts: Option<BTreeMap<String, Vec<u8>>>,
     pub strip_dangerous_actions: Option<bool>,
 }
@@ -85,6 +122,7 @@ fn classify_field_kind(dict: &PdfDict) -> &'static str {
                 "listbox"
             }
         }
+        "Sig" => "signature",
         _ => {
             if (ff & (1 << 12)) != 0 {
                 "multilineText"
@@ -206,6 +244,7 @@ pub fn apply_form_values_into(
     ctx: &PdfDocContext,
     values: &BTreeMap<String, serde_json::Value>,
     flatten: bool,
+    subset_fonts: bool,
     custom_fonts: &BTreeMap<String, Vec<u8>>,
     objects: &mut BTreeMap<PdfObjId, PdfObject>,
     next_id: &mut u32,
@@ -316,12 +355,13 @@ pub fn apply_form_values_into(
     }
 
     let font_bytes = resolve_font_bytes(custom_fonts, "default");
-    let subset_font = check_glyph_coverage_and_subset(
+    let subset_font = check_glyph_coverage_and_subset_with_mode(
         font_bytes,
         "default",
         &needed_chars,
         objects,
         next_id,
+        subset_fonts,
     )?;
     modified_ids.insert(subset_font.font_obj_id);
 
@@ -526,6 +566,360 @@ pub fn apply_form_values_into(
     Ok(())
 }
 
+pub fn create_form_fields(
+    ctx: &PdfDocContext,
+    opts: &CreateFormFieldsOpts,
+) -> Result<Vec<u8>, PdfWasmError> {
+    require_permission(&ctx.security, |p| p.can_fill_forms, "createFormFields")?;
+    let model = &ctx.document;
+    let mut objects = model.objects.clone();
+    let trailer = model.trailer.clone();
+    let mut next_id = objects.keys().map(|(o, _)| *o).max().unwrap_or(1) + 1;
+
+    let root_id = trailer
+        .get("Root")
+        .and_then(PdfObject::as_ref)
+        .ok_or_else(PdfWasmError::corrupt_xref)?;
+
+    let existing_inline_acro = objects
+        .get(&root_id)
+        .and_then(PdfObject::as_dict)
+        .and_then(|r| r.get("AcroForm"))
+        .and_then(PdfObject::as_dict)
+        .cloned();
+
+    let mut acro_id = objects
+        .get(&root_id)
+        .and_then(PdfObject::as_dict)
+        .and_then(|r| r.get("AcroForm"))
+        .and_then(PdfObject::as_ref);
+
+    if acro_id.is_none() {
+        let new_acro_id = (next_id, 0);
+        next_id += 1;
+        let mut adict = existing_inline_acro.unwrap_or_default();
+        adict
+            .entry("Fields".to_string())
+            .or_insert_with(|| PdfObject::Array(Vec::new()));
+        adict.insert("NeedAppearances".to_string(), PdfObject::Bool(false));
+        objects.insert(new_acro_id, PdfObject::Dict(adict));
+        if let Some(PdfObject::Dict(ref mut rdict)) = objects.get_mut(&root_id) {
+            rdict.insert("AcroForm".to_string(), PdfObject::Ref(new_acro_id.0, 0));
+        }
+        acro_id = Some(new_acro_id);
+    }
+
+    let acro_id = acro_id.ok_or_else(PdfWasmError::corrupt_xref)?;
+    let mut new_field_refs: Vec<PdfObject> = Vec::new();
+    let mut page_annots_to_add: BTreeMap<usize, Vec<PdfObject>> = BTreeMap::new();
+    let mut flatten_draws: BTreeMap<usize, Vec<(PdfObjId, PdfRectPt)>> = BTreeMap::new();
+
+    for spec in &opts.fields {
+        let widgets: Vec<PdfFormWidgetPlacementSpec> = if let Some(ref ws) = spec.widgets {
+            if ws.is_empty() {
+                return Err(invalid_val_err(&spec.name, "widgets array cannot be empty"));
+            }
+            ws.clone()
+        } else {
+            let pidx = spec.page_index.unwrap_or(0);
+            let rect = spec.rect_pt.clone().unwrap_or(PdfRectPt {
+                x: 72.0,
+                y: 700.0,
+                width: 160.0,
+                height: 22.0,
+            });
+            vec![PdfFormWidgetPlacementSpec {
+                page_index: pidx,
+                rect_pt: rect,
+                option_value: None,
+                background_color: None,
+                border_color: None,
+                border_width_pt: None,
+            }]
+        };
+
+        for w in &widgets {
+            if w.page_index >= model.pages.len() {
+                return Err(PdfWasmError::new(
+                    "PDF3001_PAGE_OUT_OF_RANGE",
+                    PdfDomain::Manipulate,
+                    true,
+                    format!("Page index {} out of range", w.page_index),
+                    json!({ "pageIndex": w.page_index, "pageCount": model.pages.len() }),
+                ));
+            }
+        }
+
+        let mut ff: i64 = 0;
+        if spec.required.unwrap_or(false) {
+            ff |= 1 << 1;
+        }
+        if spec.read_only.unwrap_or(false) {
+            ff |= 1 << 0;
+        }
+        let ft = match spec.kind.as_str() {
+            "text" => "Tx",
+            "multilineText" => {
+                ff |= 1 << 12;
+                "Tx"
+            }
+            "checkbox" => "Btn",
+            "radio" => {
+                ff |= (1 << 14) | (1 << 15);
+                "Btn"
+            }
+            "dropdown" => {
+                ff |= 1 << 17;
+                "Ch"
+            }
+            "listbox" => "Ch",
+            "signature" => "Sig",
+            other => {
+                return Err(invalid_val_err(
+                    &spec.name,
+                    &format!("unsupported field kind '{other}'"),
+                ));
+            }
+        };
+
+        let is_multi_widget = widgets.len() > 1;
+        let parent_id = (next_id, 0);
+        next_id += 1;
+
+        let mut parent_dict = BTreeMap::new();
+        parent_dict.insert("FT".to_string(), PdfObject::Name(ft.to_string()));
+        parent_dict.insert(
+            "T".to_string(),
+            PdfObject::Str(utf16be_pdf_str(&spec.name)),
+        );
+        if ff != 0 {
+            parent_dict.insert("Ff".to_string(), PdfObject::Int(ff));
+        }
+        if let Some(ml) = spec.max_length {
+            parent_dict.insert("MaxLen".to_string(), PdfObject::Int(ml as i64));
+        }
+        if let Some(ref opts_list) = spec.options {
+            parent_dict.insert(
+                "Opt".to_string(),
+                PdfObject::Array(
+                    opts_list
+                        .iter()
+                        .map(|o| PdfObject::Str(utf16be_pdf_str(o)))
+                        .collect(),
+                ),
+            );
+        }
+        if let Some(ref dv) = spec.default_value {
+            match dv {
+                serde_json::Value::String(s) => {
+                    if ft == "Btn" {
+                        parent_dict.insert("V".to_string(), PdfObject::Name(s.clone()));
+                    } else {
+                        parent_dict.insert("V".to_string(), PdfObject::Str(utf16be_pdf_str(s)));
+                    }
+                }
+                serde_json::Value::Bool(b) => {
+                    parent_dict.insert(
+                        "V".to_string(),
+                        PdfObject::Name(if *b { "Yes" } else { "Off" }.to_string()),
+                    );
+                }
+                _ => {}
+            }
+        }
+
+        let mut kid_refs = Vec::new();
+        for w in &widgets {
+            let w_rect = &w.rect_pt;
+            let rw = if w_rect.width.is_finite() { w_rect.width.max(1.0) } else { 100.0 };
+            let rh = if w_rect.height.is_finite() { w_rect.height.max(1.0) } else { 20.0 };
+            let rx = if w_rect.x.is_finite() { w_rect.x } else { 0.0 };
+            let ry = if w_rect.y.is_finite() { w_rect.y } else { 0.0 };
+            let ap_id = (next_id, 0);
+            next_id += 1;
+            let bw = w.border_width_pt.filter(|v| v.is_finite()).unwrap_or(1.0).max(0.0);
+            let ap_ops = format!(
+                "q\n0.96 0.97 0.99 rg\n0 0 {rw:.2} {rh:.2} re f\n0.45 0.50 0.58 RG\n{bw:.2} w\n0 0 {rw:.2} {rh:.2} re S\nQ\n"
+            );
+            let mut ap_dict = BTreeMap::new();
+            ap_dict.insert("Type".to_string(), PdfObject::Name("XObject".to_string()));
+            ap_dict.insert("Subtype".to_string(), PdfObject::Name("Form".to_string()));
+            ap_dict.insert(
+                "BBox".to_string(),
+                PdfObject::Array(vec![
+                    PdfObject::Real(0.0),
+                    PdfObject::Real(0.0),
+                    PdfObject::Real(rw),
+                    PdfObject::Real(rh),
+                ]),
+            );
+            objects.insert(
+                ap_id,
+                PdfObject::Stream {
+                    dict: ap_dict,
+                    data: ap_ops.into_bytes(),
+                },
+            );
+
+            let mut ap_map = BTreeMap::new();
+            if let Some(ref opt_val) = w.option_value {
+                let mut n_sub = BTreeMap::new();
+                n_sub.insert(opt_val.clone(), PdfObject::Ref(ap_id.0, 0));
+                n_sub.insert("Off".to_string(), PdfObject::Ref(ap_id.0, 0));
+                ap_map.insert("N".to_string(), PdfObject::Dict(n_sub));
+            } else {
+                ap_map.insert("N".to_string(), PdfObject::Ref(ap_id.0, 0));
+            }
+
+            let widget_rect_arr = PdfObject::Array(vec![
+                PdfObject::Real(rx),
+                PdfObject::Real(ry),
+                PdfObject::Real(rx + rw),
+                PdfObject::Real(ry + rh),
+            ]);
+            let page_id = model.pages[w.page_index].obj_id;
+
+            if is_multi_widget {
+                let kid_id = (next_id, 0);
+                next_id += 1;
+                let mut kid_dict = BTreeMap::new();
+                kid_dict.insert("Type".to_string(), PdfObject::Name("Annot".to_string()));
+                kid_dict.insert("Subtype".to_string(), PdfObject::Name("Widget".to_string()));
+                kid_dict.insert("Parent".to_string(), PdfObject::Ref(parent_id.0, 0));
+                kid_dict.insert("Rect".to_string(), widget_rect_arr);
+                kid_dict.insert("P".to_string(), PdfObject::Ref(page_id.0, 0));
+                kid_dict.insert("F".to_string(), PdfObject::Int(4));
+                kid_dict.insert("AP".to_string(), PdfObject::Dict(ap_map));
+                if let Some(ref opt_val) = w.option_value {
+                    kid_dict.insert("AS".to_string(), PdfObject::Name("Off".to_string()));
+                    let mut mk = BTreeMap::new();
+                    mk.insert("CA".to_string(), PdfObject::Str(opt_val.as_bytes().to_vec()));
+                    kid_dict.insert("MK".to_string(), PdfObject::Dict(mk));
+                }
+                objects.insert(kid_id, PdfObject::Dict(kid_dict));
+                kid_refs.push(PdfObject::Ref(kid_id.0, 0));
+                page_annots_to_add
+                    .entry(w.page_index)
+                    .or_default()
+                    .push(PdfObject::Ref(kid_id.0, 0));
+            } else {
+                parent_dict.insert("Type".to_string(), PdfObject::Name("Annot".to_string()));
+                parent_dict.insert("Subtype".to_string(), PdfObject::Name("Widget".to_string()));
+                parent_dict.insert("Rect".to_string(), widget_rect_arr);
+                parent_dict.insert("P".to_string(), PdfObject::Ref(page_id.0, 0));
+                parent_dict.insert("F".to_string(), PdfObject::Int(4));
+                parent_dict.insert("AP".to_string(), PdfObject::Dict(ap_map));
+                page_annots_to_add
+                    .entry(w.page_index)
+                    .or_default()
+                    .push(PdfObject::Ref(parent_id.0, 0));
+            }
+            flatten_draws
+                .entry(w.page_index)
+                .or_default()
+                .push((ap_id, w_rect.clone()));
+        }
+
+        if is_multi_widget {
+            parent_dict.insert("Kids".to_string(), PdfObject::Array(kid_refs));
+        }
+        objects.insert(parent_id, PdfObject::Dict(parent_dict));
+        new_field_refs.push(PdfObject::Ref(parent_id.0, 0));
+    }
+
+    if opts.flatten.unwrap_or(false) {
+        for (pidx, draws) in flatten_draws {
+            if let Some(page) = model.pages.get(pidx) {
+                let mut append_ops = String::new();
+                let mut xobj_entries = BTreeMap::new();
+                for (i, (ap_id, rect)) in draws.iter().enumerate() {
+                    let xname = format!("ACF{pidx}_{i}");
+                    xobj_entries.insert(xname.clone(), PdfObject::Ref(ap_id.0, 0));
+                    append_ops.push_str(&format!(
+                        "\nq\n1 0 0 1 {:.2} {:.2} cm\n/{xname} Do\nQ\n",
+                        rect.x, rect.y
+                    ));
+                }
+                let extra_id = (next_id, 0);
+                next_id += 1;
+                objects.insert(
+                    extra_id,
+                    PdfObject::Stream {
+                        dict: BTreeMap::new(),
+                        data: append_ops.into_bytes(),
+                    },
+                );
+                let mut res = objects
+                    .get(&page.obj_id)
+                    .and_then(PdfObject::as_dict)
+                    .and_then(|pd| pd.get("Resources"))
+                    .and_then(|r| match r {
+                        PdfObject::Dict(d) => Some(d.clone()),
+                        PdfObject::Ref(o, g) => objects.get(&(*o, *g)).and_then(PdfObject::as_dict).cloned(),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                let mut xobjs = res
+                    .get("XObject")
+                    .and_then(|x| match x {
+                        PdfObject::Dict(d) => Some(d.clone()),
+                        PdfObject::Ref(o, g) => objects.get(&(*o, *g)).and_then(PdfObject::as_dict).cloned(),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                for (k, v) in xobj_entries {
+                    xobjs.insert(k, v);
+                }
+                res.insert("XObject".to_string(), PdfObject::Dict(xobjs));
+                if let Some(PdfObject::Dict(ref mut pdict)) = objects.get_mut(&page.obj_id) {
+                    let mut contents = match pdict.get("Contents").cloned() {
+                        Some(PdfObject::Array(a)) => a,
+                        Some(other) => vec![other],
+                        None => Vec::new(),
+                    };
+                    contents.push(PdfObject::Ref(extra_id.0, 0));
+                    pdict.insert("Contents".to_string(), PdfObject::Array(contents));
+                    pdict.insert("Resources".to_string(), PdfObject::Dict(res));
+                }
+            }
+        }
+    } else {
+        if let Some(PdfObject::Dict(ref mut adict)) = objects.get_mut(&acro_id) {
+            let mut fields = adict
+                .get("Fields")
+                .and_then(PdfObject::as_array)
+                .map(|a| a.to_vec())
+                .unwrap_or_default();
+            fields.extend(new_field_refs);
+            adict.insert("Fields".to_string(), PdfObject::Array(fields));
+        }
+        for (pidx, annots) in page_annots_to_add {
+            if let Some(page) = model.pages.get(pidx) {
+                let mut existing = objects
+                    .get(&page.obj_id)
+                    .and_then(PdfObject::as_dict)
+                    .and_then(|pd| pd.get("Annots"))
+                    .and_then(|a| match a {
+                        PdfObject::Array(arr) => Some(arr.clone()),
+                        PdfObject::Ref(o, g) => objects
+                            .get(&(*o, *g))
+                            .and_then(PdfObject::as_array)
+                            .map(|arr| arr.to_vec()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                existing.extend(annots);
+                if let Some(PdfObject::Dict(ref mut pdict)) = objects.get_mut(&page.obj_id) {
+                    pdict.insert("Annots".to_string(), PdfObject::Array(existing));
+                }
+            }
+        }
+    }
+
+    strip_dangerous_actions(&mut objects, &trailer);
+    Ok(serialize_pdf(&objects, &trailer))
+}
+
 pub fn fill_form(ctx: &PdfDocContext, opts: &FillFormOpts) -> Result<Vec<u8>, PdfWasmError> {
     let model = &ctx.document;
     let mut objects = model.objects.clone();
@@ -538,6 +932,7 @@ pub fn fill_form(ctx: &PdfDocContext, opts: &FillFormOpts) -> Result<Vec<u8>, Pd
         ctx,
         &opts.values,
         opts.flatten.unwrap_or(false),
+        opts.subset_fonts.unwrap_or(true),
         custom_fonts,
         &mut objects,
         &mut next_id,

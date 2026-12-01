@@ -122,10 +122,105 @@ pub enum PdfBlockInput {
         alt_text: Option<String>,
         pagination: Option<PdfPaginationPolicyInput>,
     },
+    #[serde(rename_all = "camelCase")]
+    Vector {
+        width_pt: f64,
+        height_pt: f64,
+        ops: Option<Vec<PdfVectorDrawOp>>,
+        form_x_object_id: Option<String>,
+        pagination: Option<PdfPaginationPolicyInput>,
+    },
     PageBreak,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfExtGStateSpec {
+    pub id: String,
+    pub fill_opacity: Option<f64>,
+    pub stroke_opacity: Option<f64>,
+    pub blend_mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfGradientStopSpec {
+    pub offset: f64,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PdfShadingSpec {
+    #[serde(rename_all = "camelCase")]
+    Axial {
+        id: String,
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+        stops: Vec<PdfGradientStopSpec>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Radial {
+        id: String,
+        x0: f64,
+        y0: f64,
+        r0: f64,
+        x1: f64,
+        y1: f64,
+        r1: f64,
+        stops: Vec<PdfGradientStopSpec>,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfVectorDrawOp {
+    pub path_data: String,
+    pub winding_rule: Option<String>,
+    pub flip_y: Option<bool>,
+    pub scale: Option<f64>,
+    pub x_pt: Option<f64>,
+    pub y_pt: Option<f64>,
+    pub fill_color: Option<String>,
+    pub fill_shading_id: Option<String>,
+    pub fill_pattern_id: Option<String>,
+    pub stroke_color: Option<String>,
+    pub stroke_width_pt: Option<f64>,
+    pub ext_g_state_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PdfPatternSpec {
+    #[serde(rename_all = "camelCase")]
+    Tiling {
+        id: String,
+        width_pt: f64,
+        height_pt: f64,
+        x_step_pt: Option<f64>,
+        y_step_pt: Option<f64>,
+        ops: Vec<PdfVectorDrawOp>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Image {
+        id: String,
+        width_pt: f64,
+        height_pt: f64,
+        image_bytes: Vec<u8>,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfFormXObjectSpec {
+    pub id: String,
+    pub bbox_pt: crate::inspect::PdfRectPt,
+    pub ops: Vec<PdfVectorDrawOp>,
+}
+
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneratePdfInput {
     pub title: Option<String>,
@@ -137,6 +232,11 @@ pub struct GeneratePdfInput {
     pub footer_text: Option<String>,
     pub pagination: Option<PdfPaginationPolicyInput>,
     pub blocks: Vec<PdfBlockInput>,
+    pub ext_g_states: Option<Vec<PdfExtGStateSpec>>,
+    pub shadings: Option<Vec<PdfShadingSpec>>,
+    pub patterns: Option<Vec<PdfPatternSpec>>,
+    pub form_x_objects: Option<Vec<PdfFormXObjectSpec>>,
+    pub subset_fonts: Option<bool>,
     pub fonts: Option<BTreeMap<String, Vec<u8>>>,
 }
 

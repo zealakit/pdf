@@ -21,6 +21,16 @@ pub struct PdfRectPt {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PdfPageBoxes {
+    pub media_box: PdfRectPt,
+    pub crop_box: PdfRectPt,
+    pub bleed_box: Option<PdfRectPt>,
+    pub trim_box: Option<PdfRectPt>,
+    pub art_box: Option<PdfRectPt>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PdfPageHeuristic {
     pub index: usize,
     pub width_pt: f64,
@@ -28,6 +38,9 @@ pub struct PdfPageHeuristic {
     pub rotation: u16,
     pub media_box: PdfRectPt,
     pub crop_box: PdfRectPt,
+    pub bleed_box: Option<PdfRectPt>,
+    pub trim_box: Option<PdfRectPt>,
+    pub art_box: Option<PdfRectPt>,
     pub char_count: usize,
     pub image_count: usize,
     pub vector_op_count: usize,
@@ -46,6 +59,8 @@ pub struct PdfMetadata {
     pub producer: Option<String>,
     pub creation_date: Option<String>,
     pub mod_date: Option<String>,
+    pub trapped: Option<String>,
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -55,6 +70,9 @@ pub struct PdfInspection {
     pub page_count: usize,
     pub is_encrypted: bool,
     pub requires_password: bool,
+    pub encryption_algorithm: &'static str,
+    pub is_authenticated: bool,
+    pub access_level: &'static str,
     pub repaired: bool,
     pub permissions: PdfPermissions,
     pub has_acro_form: bool,
@@ -79,11 +97,47 @@ pub struct PdfOutlineNode {
     pub children: Vec<PdfOutlineNode>,
 }
 
+pub fn get_page_boxes(ctx: &PdfDocContext, page_index: usize) -> Result<PdfPageBoxes, PdfWasmError> {
+    let page_count = ctx.document.pages.len();
+    let page = ctx.document.pages.get(page_index).ok_or_else(|| {
+        PdfWasmError::new(
+            "PDF3001_PAGE_OUT_OF_RANGE",
+            pdf_common::error::PdfDomain::Extract,
+            true,
+            format!("Page index {page_index} out of range (pageCount={page_count})."),
+            serde_json::json!({ "pageIndex": page_index, "pageCount": page_count }),
+        )
+    })?;
+    let box_to_rect = |b: crate::parser::PdfBox| PdfRectPt {
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+    };
+    Ok(PdfPageBoxes {
+        media_box: box_to_rect(page.media_box),
+        crop_box: box_to_rect(page.crop_box),
+        bleed_box: page.bleed_box.map(box_to_rect),
+        trim_box: page.trim_box.map(box_to_rect),
+        art_box: page.art_box.map(box_to_rect),
+    })
+}
+
 pub fn inspect_document(ctx: &PdfDocContext) -> Result<PdfInspection, PdfWasmError> {
     let model = &ctx.document;
     let mut total_decompressed = 0usize;
 
-    let metadata = model
+    let root_dict = model
+        .trailer
+        .get("Root")
+        .and_then(|o| model.resolve_dict(o));
+
+    let catalog_lang = root_dict
+        .and_then(|r| r.get("Lang"))
+        .and_then(|v| model.resolve(v).as_bytes())
+        .map(decode_pdf_text_string);
+
+    let mut metadata = model
         .trailer
         .get("Info")
         .and_then(|o| model.resolve_dict(o))
@@ -93,6 +147,11 @@ pub fn inspect_document(ctx: &PdfDocContext) -> Result<PdfInspection, PdfWasmErr
                     .and_then(|v| model.resolve(v).as_bytes())
                     .map(decode_pdf_text_string)
             };
+            let trapped = info.get("Trapped").and_then(|v| match model.resolve(v) {
+                PdfObject::Name(n) => Some(n.clone()),
+                PdfObject::Str(b) => Some(decode_pdf_text_string(b)),
+                _ => None,
+            });
             PdfMetadata {
                 title: get_str("Title"),
                 author: get_str("Author"),
@@ -102,14 +161,14 @@ pub fn inspect_document(ctx: &PdfDocContext) -> Result<PdfInspection, PdfWasmErr
                 producer: get_str("Producer"),
                 creation_date: get_str("CreationDate"),
                 mod_date: get_str("ModDate"),
+                trapped,
+                language: catalog_lang.clone(),
             }
         })
         .unwrap_or_default();
-
-    let root_dict = model
-        .trailer
-        .get("Root")
-        .and_then(|o| model.resolve_dict(o));
+    if metadata.language.is_none() {
+        metadata.language = catalog_lang;
+    }
 
     let acro_dict = root_dict
         .and_then(|r| r.get("AcroForm"))
@@ -194,23 +253,23 @@ pub fn inspect_document(ctx: &PdfDocContext) -> Result<PdfInspection, PdfWasmErr
             (effective.width, effective.height)
         };
 
+        let box_to_rect = |b: crate::parser::PdfBox| PdfRectPt {
+            x: b.x,
+            y: b.y,
+            width: b.width,
+            height: b.height,
+        };
+
         pages.push(PdfPageHeuristic {
             index: idx,
             width_pt,
             height_pt,
             rotation: p.rotation,
-            media_box: PdfRectPt {
-                x: p.media_box.x,
-                y: p.media_box.y,
-                width: p.media_box.width,
-                height: p.media_box.height,
-            },
-            crop_box: PdfRectPt {
-                x: p.crop_box.x,
-                y: p.crop_box.y,
-                width: p.crop_box.width,
-                height: p.crop_box.height,
-            },
+            media_box: box_to_rect(p.media_box),
+            crop_box: box_to_rect(p.crop_box),
+            bleed_box: p.bleed_box.map(box_to_rect),
+            trim_box: p.trim_box.map(box_to_rect),
+            art_box: p.art_box.map(box_to_rect),
             char_count,
             image_count,
             vector_op_count,
@@ -224,6 +283,9 @@ pub fn inspect_document(ctx: &PdfDocContext) -> Result<PdfInspection, PdfWasmErr
         page_count: pages.len(),
         is_encrypted: ctx.security.is_encrypted,
         requires_password: ctx.security.requires_password,
+        encryption_algorithm: ctx.security.encryption_algorithm(),
+        is_authenticated: ctx.security.is_authenticated(),
+        access_level: ctx.security.access_level(),
         repaired: model.repaired,
         permissions: ctx.security.permissions,
         has_acro_form,

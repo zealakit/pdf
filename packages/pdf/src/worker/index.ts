@@ -1,14 +1,21 @@
 import { PdfError } from "../types.js";
 import {
+  callCoreAuthenticate,
   callCoreClose,
   callCoreConvertHtml,
+  callCoreDocTimestampFinalize,
+  callCoreEmbedPdfPages,
   callCoreGenerateBytes,
+  callCoreGetPageBoxes,
   callCoreHandleJson,
   callCoreHandleOptsBytes,
   callCoreHandleOptsBytesAndMeta,
   callCoreHandleOptsJson,
+  callCoreMeasureText,
   callCoreMergeBytes,
   callCoreOpen,
+  callCoreReload,
+  callCoreRemoveEncryption,
   callCoreSignFinalize,
   callCoreTwoHandlesOptsJson,
   setCoreWasmSource,
@@ -200,6 +207,70 @@ export async function dispatchWorkerOp(
       return callCoreHandleOptsBytesAndMeta(
         "pdf_export_markdown",
         p["handleId"] as number,
+        p["options"] ?? {},
+      );
+    case "authenticate":
+      return callCoreAuthenticate(
+        p["handleId"] as number,
+        p["password"] as string | undefined,
+      );
+    case "reload":
+      return callCoreReload(
+        p["handleId"] as number,
+        p["bytes"] as Uint8Array,
+        p["options"] ?? {},
+      );
+    case "getPageBoxes":
+      return callCoreGetPageBoxes(
+        p["handleId"] as number,
+        p["pageIndex"] as number,
+      );
+    case "setMetadata":
+      return callCoreHandleOptsBytes(
+        "pdf_set_metadata",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
+    case "createFormFields":
+      return callCoreHandleOptsBytes(
+        "pdf_create_form_fields",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
+    case "setEncryption":
+      return callCoreHandleOptsBytes(
+        "pdf_set_encryption",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
+    case "removeEncryption":
+      return callCoreRemoveEncryption(p["handleId"] as number);
+    case "embedPdfPages":
+      return callCoreEmbedPdfPages(
+        p["targetHandleId"] as number,
+        p["sourceHandleId"] as number,
+        p["options"] ?? {},
+      );
+    case "measureText":
+      return callCoreMeasureText(
+        p["options"] ?? {},
+        p["fontBytes"] as Uint8Array | undefined,
+      );
+    case "appendDss":
+      return callCoreHandleOptsBytes(
+        "pdf_append_dss",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
+    case "docTimestampPrepare":
+      return callCoreHandleOptsBytesAndMeta(
+        "pdf_doc_timestamp_prepare",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
+    case "docTimestampFinalize":
+      return callCoreDocTimestampFinalize(
+        p["pdfBytes"] as Uint8Array,
         p["options"] ?? {},
       );
     default:

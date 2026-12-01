@@ -53,6 +53,10 @@
       "bun": "./dist/markdown/node.js",
       "default": "./dist/markdown/index.js"
     },
+    "./session": {
+      "types": "./dist/session/index.d.ts",
+      "default": "./dist/session/index.js"
+    },
     "./diff": {
       "types": "./dist/diff/index.d.ts",
       "browser": "./dist/diff/browser.js",

@@ -118,6 +118,7 @@ fn rejects_flate_decompression_bomb_ec_pdf_16() {
 
     let opts = OpenOptions {
         password: None,
+        allow_encrypted_inspect: None,
         limits: Some(OpenSafetyLimits {
             max_stream_bytes: Some(1024),
             ..Default::default()

@@ -86,7 +86,11 @@ fn parse_hex_u32(tok: &str) -> Option<u32> {
 }
 
 fn parse_hex_utf16(tok: &str) -> Option<String> {
-    let clean = tok.trim().trim_start_matches('<').trim_end_matches('>');
+    let clean = tok
+        .trim()
+        .trim_matches(|c| c == '[' || c == ']')
+        .trim_start_matches('<')
+        .trim_end_matches('>');
     if clean.len() < 2 || !clean.len().is_multiple_of(2) {
         return None;
     }
@@ -136,18 +140,28 @@ fn parse_tounicode_cmap(cmap: &[u8]) -> FontCMap {
             while i < lines.len() && !lines[i].trim().starts_with("endbfrange") {
                 let parts: Vec<&str> = lines[i].split_whitespace().collect();
                 if parts.len() >= 3 {
-                    if let (Some(start), Some(end), Some(dst)) = (
-                        parse_hex_u32(parts[0]),
-                        parse_hex_u32(parts[1]),
-                        parse_hex_utf16(parts[2]),
-                    ) {
+                    if let (Some(start), Some(end)) =
+                        (parse_hex_u32(parts[0]), parse_hex_u32(parts[1]))
+                    {
                         if parts[0].trim_matches(|c| c == '<' || c == '>').len() > 2 {
                             is_two_byte = true;
                         }
-                        if let Some(first_ch) = dst.chars().next() {
-                            for offset in 0..=(end.saturating_sub(start)).min(512) {
-                                if let Some(ch) = char::from_u32((first_ch as u32) + offset) {
-                                    map.insert(start + offset, ch.to_string());
+                        if parts[2].starts_with('[') {
+                            let count = end.saturating_sub(start).min(512);
+                            for (offset, item) in parts[2..].iter().enumerate() {
+                                if offset as u32 > count {
+                                    break;
+                                }
+                                if let Some(dst) = parse_hex_utf16(item) {
+                                    map.insert(start + offset as u32, dst);
+                                }
+                            }
+                        } else if let Some(dst) = parse_hex_utf16(parts[2]) {
+                            if let Some(first_ch) = dst.chars().next() {
+                                for offset in 0..=(end.saturating_sub(start)).min(512) {
+                                    if let Some(ch) = char::from_u32((first_ch as u32) + offset) {
+                                        map.insert(start + offset, ch.to_string());
+                                    }
                                 }
                             }
                         }
@@ -229,6 +243,124 @@ fn parse_bg_color(bg: Option<&str>) -> Color {
     }
 }
 
+fn glyph_name_to_str(name: &str) -> Option<&'static str> {
+    match name {
+        "fi" => Some("fi"),
+        "fl" => Some("fl"),
+        "ff" => Some("ff"),
+        "ffi" => Some("ffi"),
+        "ffl" => Some("ffl"),
+        "ft" => Some("ft"),
+        "st" => Some("st"),
+        "space" | "nbspace" => Some(" "),
+        "endash" => Some("\u{2013}"),
+        "emdash" => Some("\u{2014}"),
+        "hyphen" => Some("-"),
+        "minus" => Some("\u{2212}"),
+        "bullet" => Some("\u{2022}"),
+        "quoteleft" => Some("\u{2018}"),
+        "quoteright" => Some("\u{2019}"),
+        "quotesinglbase" => Some("\u{201A}"),
+        "quotedblleft" => Some("\u{201C}"),
+        "quotedblright" => Some("\u{201D}"),
+        "quotedblbase" => Some("\u{201E}"),
+        "guilsinglleft" => Some("\u{2039}"),
+        "guilsinglright" => Some("\u{203A}"),
+        "guillemotleft" => Some("\u{00AB}"),
+        "guillemotright" => Some("\u{00BB}"),
+        "ellipsis" => Some("\u{2026}"),
+        "dagger" => Some("\u{2020}"),
+        "daggerdbl" => Some("\u{2021}"),
+        "perthousand" => Some("\u{2030}"),
+        "trademark" => Some("\u{2122}"),
+        "copyright" => Some("\u{00A9}"),
+        "registered" => Some("\u{00AE}"),
+        "Euro" => Some("\u{20AC}"),
+        "fraction" => Some("\u{2044}"),
+        "OE" => Some("\u{0152}"),
+        "oe" => Some("\u{0153}"),
+        "Scaron" => Some("\u{0160}"),
+        "scaron" => Some("\u{0161}"),
+        "Zcaron" => Some("\u{017D}"),
+        "zcaron" => Some("\u{017E}"),
+        "Ydieresis" => Some("\u{0178}"),
+        "Lslash" => Some("\u{0141}"),
+        "lslash" => Some("\u{0142}"),
+        "dotlessi" => Some("\u{0131}"),
+        "florin" => Some("\u{0192}"),
+        _ => None,
+    }
+}
+
+fn apply_base_encoding(base: &str, map: &mut BTreeMap<u32, String>) {
+    match base {
+        "MacRomanEncoding" => {
+            const MAC_HIGH: [(u32, &str); 4] = [
+                (0xD2, "\u{201C}"),
+                (0xD3, "\u{201D}"),
+                (0xD4, "\u{2018}"),
+                (0xD5, "\u{2019}"),
+            ];
+            for (code, ch) in MAC_HIGH {
+                map.entry(code).or_insert_with(|| ch.to_owned());
+            }
+            map.entry(0xD0).or_insert_with(|| "\u{2013}".to_owned());
+            map.entry(0xD1).or_insert_with(|| "\u{2014}".to_owned());
+            map.entry(0xDE).or_insert_with(|| "fi".to_owned());
+            map.entry(0xDF).or_insert_with(|| "fl".to_owned());
+            map.entry(0xA5).or_insert_with(|| "\u{2022}".to_owned());
+            map.entry(0xC9).or_insert_with(|| "\u{2026}".to_owned());
+            map.entry(0xAA).or_insert_with(|| "\u{2122}".to_owned());
+            map.entry(0xDB).or_insert_with(|| "\u{20AC}".to_owned());
+        }
+        "StandardEncoding" => {
+            map.entry(0xAE).or_insert_with(|| "fi".to_owned());
+            map.entry(0xAF).or_insert_with(|| "fl".to_owned());
+            map.entry(0xB1).or_insert_with(|| "\u{2013}".to_owned());
+            map.entry(0xD0).or_insert_with(|| "\u{2014}".to_owned());
+            map.entry(0xB7).or_insert_with(|| "\u{2022}".to_owned());
+            map.entry(0xBC).or_insert_with(|| "\u{2026}".to_owned());
+            map.entry(0xAA).or_insert_with(|| "\u{201C}".to_owned());
+            map.entry(0xBA).or_insert_with(|| "\u{201D}".to_owned());
+            map.entry(0x60).or_insert_with(|| "\u{2018}".to_owned());
+            map.entry(0x27).or_insert_with(|| "\u{2019}".to_owned());
+        }
+        "WinAnsiEncoding" => {
+            const WIN_HIGH: [(u32, &str); 18] = [
+                (0x80, "\u{20AC}"),
+                (0x82, "\u{201A}"),
+                (0x83, "\u{0192}"),
+                (0x84, "\u{201E}"),
+                (0x85, "\u{2026}"),
+                (0x86, "\u{2020}"),
+                (0x87, "\u{2021}"),
+                (0x89, "\u{2030}"),
+                (0x8A, "\u{0160}"),
+                (0x8B, "\u{2039}"),
+                (0x8C, "\u{0152}"),
+                (0x8E, "\u{017D}"),
+                (0x91, "\u{2018}"),
+                (0x92, "\u{2019}"),
+                (0x93, "\u{201C}"),
+                (0x94, "\u{201D}"),
+                (0x95, "\u{2022}"),
+                (0x96, "\u{2013}"),
+            ];
+            for (code, ch) in WIN_HIGH {
+                map.entry(code).or_insert_with(|| ch.to_owned());
+            }
+            map.entry(0x97).or_insert_with(|| "\u{2014}".to_owned());
+            map.entry(0x99).or_insert_with(|| "\u{2122}".to_owned());
+            map.entry(0x9A).or_insert_with(|| "\u{0161}".to_owned());
+            map.entry(0x9B).or_insert_with(|| "\u{203A}".to_owned());
+            map.entry(0x9C).or_insert_with(|| "\u{0153}".to_owned());
+            map.entry(0x9E).or_insert_with(|| "\u{017E}".to_owned());
+            map.entry(0x9F).or_insert_with(|| "\u{0178}".to_owned());
+        }
+        _ => {}
+    }
+}
+
 fn collect_font_cmaps(
     doc: &PdfDocumentModel,
     sec: &pdf_core_wasm::decrypt::SecurityContext,
@@ -242,6 +374,7 @@ fn collect_font_cmaps(
     };
     for (name, fobj) in fonts {
         if let Some(fdict) = doc.resolve_dict(fobj) {
+            let mut cmap = FontCMap::default();
             if let Some(tu_obj) = fdict.get("ToUnicode") {
                 if let PdfObject::Stream { dict: sdict, data } = doc.resolve(tu_obj) {
                     let cid = tu_obj.as_ref().unwrap_or((0, 0));
@@ -254,19 +387,51 @@ fn collect_font_cmaps(
                         limits,
                         total_decompressed,
                     ) {
-                        maps.insert(name.clone(), parse_tounicode_cmap(&decoded));
-                        continue;
+                        cmap = parse_tounicode_cmap(&decoded);
                     }
                 }
             }
-            if fdict.get("Encoding").and_then(PdfObject::as_name) == Some("Identity-H") {
-                maps.insert(
-                    name.clone(),
-                    FontCMap {
-                        to_unicode: BTreeMap::new(),
-                        is_two_byte: true,
-                    },
-                );
+            if let Some(enc_obj) = fdict.get("Encoding") {
+                if let Some(enc_name) = enc_obj.as_name() {
+                    if enc_name == "Identity-H" {
+                        cmap.is_two_byte = true;
+                    } else {
+                        apply_base_encoding(enc_name, &mut cmap.to_unicode);
+                    }
+                } else if let Some(enc_dict) = doc.resolve_dict(enc_obj) {
+                    if let Some(base) = enc_dict.get("BaseEncoding").and_then(PdfObject::as_name) {
+                        apply_base_encoding(base, &mut cmap.to_unicode);
+                    }
+                    if let Some(diffs) = enc_dict
+                        .get("Differences")
+                        .and_then(|o| doc.resolve(o).as_array())
+                    {
+                        let mut code: u32 = 0;
+                        for item in diffs {
+                            match doc.resolve(item) {
+                                PdfObject::Int(n) => {
+                                    code = u32::try_from(*n).unwrap_or(0);
+                                }
+                                PdfObject::Name(gname) => {
+                                    if let Some(mapped) = glyph_name_to_str(gname) {
+                                        cmap.to_unicode
+                                            .entry(code)
+                                            .or_insert_with(|| mapped.to_owned());
+                                    } else if gname.len() == 1 {
+                                        cmap.to_unicode
+                                            .entry(code)
+                                            .or_insert_with(|| gname.clone());
+                                    }
+                                    code = code.saturating_add(1);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+            if cmap.is_two_byte || !cmap.to_unicode.is_empty() {
+                maps.insert(name.clone(), cmap);
             }
         }
     }
@@ -696,8 +861,14 @@ fn draw_text_string(
     let expanded: String = text
         .chars()
         .flat_map(|c| match c {
+            '\u{FB00}' => vec!['f', 'f'],
             '\u{FB01}' => vec!['f', 'i'],
             '\u{FB02}' => vec!['f', 'l'],
+            '\u{FB03}' => vec!['f', 'f', 'i'],
+            '\u{FB04}' => vec!['f', 'f', 'l'],
+            '\u{FB05}' => vec!['f', 't'],
+            '\u{FB06}' => vec!['s', 't'],
+            _ if c < ' ' && c != '\t' => vec![],
             _ => vec![c],
         })
         .collect();

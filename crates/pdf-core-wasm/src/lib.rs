@@ -51,6 +51,7 @@ pub struct OpenSafetyLimits {
 #[serde(rename_all = "camelCase")]
 pub struct OpenOptions {
     pub password: Option<String>,
+    pub allow_encrypted_inspect: Option<bool>,
     pub limits: Option<OpenSafetyLimits>,
 }
 
@@ -101,8 +102,12 @@ impl From<&OpenOptions> for ResolvedLimits {
 
 pub fn open_document(bytes: &[u8], opts: &OpenOptions) -> Result<u32, PdfWasmError> {
     let limits = ResolvedLimits::from(opts);
-    let (document, security) =
-        parser::parse_pdf_document(bytes, opts.password.as_deref(), &limits)?;
+    let (document, security) = parser::parse_pdf_document_with_opts(
+        bytes,
+        opts.password.as_deref(),
+        opts.allow_encrypted_inspect.unwrap_or(false),
+        &limits,
+    )?;
     let ctx = store::PdfDocContext {
         raw_bytes: bytes.to_vec(),
         document,
@@ -553,4 +558,219 @@ pub extern "C" fn pdf_export_markdown(handle_id: u32, opts_ptr: u32, opts_len: u
         }
         Err(e) => write_err(&e),
     }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_authenticate(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    #[derive(Default, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct AuthOpts {
+        password: Option<String>,
+    }
+    let opts = match parse_opts_json::<AuthOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle_mut(handle_id, |ctx| {
+        let limits = ctx.document.limits;
+        let (document, security) = parser::parse_pdf_document_with_opts(
+            &ctx.raw_bytes,
+            opts.password.as_deref(),
+            false,
+            &limits,
+        )?;
+        ctx.document = document;
+        ctx.security = security;
+        inspect::inspect_document(ctx)
+    }) {
+        Ok(info) => write_ok(Vec::new(), serde_json::to_vec(&info).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_reload(
+    handle_id: u32,
+    ptr: u32,
+    len: u32,
+    opts_ptr: u32,
+    opts_len: u32,
+) -> u32 {
+    let opts = match parse_opts_json::<OpenOptions>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    let limits = ResolvedLimits::from(&opts);
+    with_input_bytes(ptr, len, |bytes| {
+        let (document, security) = parser::parse_pdf_document_with_opts(
+            bytes,
+            opts.password.as_deref(),
+            opts.allow_encrypted_inspect.unwrap_or(false),
+            &limits,
+        )?;
+        let page_count = document.pages.len();
+        store::with_handle_mut(handle_id, |ctx| {
+            ctx.raw_bytes = bytes.to_vec();
+            ctx.document = document;
+            ctx.security = security;
+            Ok(())
+        })?;
+        let meta = serde_json::to_vec(&json!({
+            "handleId": handle_id,
+            "pageCount": page_count
+        }))
+        .unwrap_or_default();
+        Ok((Vec::new(), meta))
+    })
+    .map_or_else(
+        |e| write_err(&e),
+        |(out_bytes, meta)| write_ok(out_bytes, meta),
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_get_page_boxes(handle_id: u32, page_index: u32) -> u32 {
+    match store::with_handle(handle_id, |ctx| inspect::get_page_boxes(ctx, page_index as usize)) {
+        Ok(boxes) => write_ok(Vec::new(), serde_json::to_vec(&boxes).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_set_metadata(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<manipulate::SetMetadataOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| manipulate::set_metadata(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_create_form_fields(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_required::<forms::CreateFormFieldsOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| forms::create_form_fields(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_set_encryption(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_required::<decrypt::SetEncryptionOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| decrypt::set_pdf_encryption(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_remove_encryption(handle_id: u32) -> u32 {
+    match store::with_handle(handle_id, decrypt::remove_pdf_encryption) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_embed_pdf_pages(
+    target_handle_id: u32,
+    source_handle_id: u32,
+    opts_ptr: u32,
+    opts_len: u32,
+) -> u32 {
+    let opts = match parse_opts_required::<manipulate::EmbedPdfPagesOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_two_handles(target_handle_id, source_handle_id, |target_ctx, source_ctx| {
+        manipulate::embed_pdf_pages(target_ctx, source_ctx, &opts)
+    }) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_measure_text(
+    font_ptr: u32,
+    font_len: u32,
+    opts_ptr: u32,
+    opts_len: u32,
+) -> u32 {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct MeasureTextOpts {
+        text: String,
+        font_size_pt: f64,
+    }
+    let opts = match parse_opts_required::<MeasureTextOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    let res = if font_len > 0 {
+        with_input_bytes(font_ptr, font_len, |font_bytes| {
+            fonts::measure_text_metrics(&opts.text, Some(font_bytes), opts.font_size_pt)
+        })
+    } else {
+        fonts::measure_text_metrics(&opts.text, None, opts.font_size_pt)
+    };
+    match res {
+        Ok(metrics) => write_ok(Vec::new(), serde_json::to_vec(&metrics).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_append_dss(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<cms::AppendDssOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| cms::append_dss_incremental(ctx, &opts)) {
+        Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_doc_timestamp_prepare(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<cms::PrepareDocTimestampOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| {
+        cms::prepare_doc_timestamp_incremental(ctx, &opts)
+    }) {
+        Ok((bytes, meta)) => write_ok(bytes, serde_json::to_vec(&meta).unwrap_or_default()),
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_doc_timestamp_finalize(
+    ptr: u32,
+    len: u32,
+    opts_ptr: u32,
+    opts_len: u32,
+) -> u32 {
+    let opts = match parse_opts_required::<cms::FinalizeDocTimestampOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    with_input_bytes(ptr, len, |bytes| {
+        cms::finalize_doc_timestamp(bytes.to_vec(), &opts)
+    })
+    .map_or_else(
+        |e| write_err(&e),
+        |out| write_ok(out, b"{}".to_vec()),
+    )
 }

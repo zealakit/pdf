@@ -69,6 +69,7 @@ fn smart_pagination_keeps_heading_with_next_and_handles_oversized_box() {
         pagination: None,
         blocks,
         fonts: None,
+        ..Default::default()
     })
     .expect("generate smart pagination");
 
@@ -175,6 +176,7 @@ fn wide_table_split_columns_with_pinned_column_and_rich_runs() {
             },
         ],
         fonts: None,
+        ..Default::default()
     })
     .expect("wide table");
 

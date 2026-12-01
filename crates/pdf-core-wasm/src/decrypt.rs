@@ -1,6 +1,9 @@
 use aes::cipher::KeyInit;
 use aes::{Aes128, Aes256};
-use cbc::cipher::{block_padding::NoPadding, BlockDecryptMut, KeyIvInit};
+use cbc::cipher::{
+    block_padding::{NoPadding, Pkcs7},
+    BlockDecryptMut, BlockEncryptMut, KeyIvInit,
+};
 use md5::{Digest as Md5Digest, Md5};
 use pdf_common::error::{PdfDomain, PdfWasmError};
 use serde::Serialize;
@@ -21,22 +24,26 @@ const PDF_PADDING: [u8; 32] = [
 #[serde(rename_all = "camelCase")]
 pub struct PdfPermissions {
     pub can_print: bool,
+    pub can_print_high_quality: bool,
     pub can_modify: bool,
     pub can_copy: bool,
     pub can_annotate: bool,
     pub can_fill_forms: bool,
     pub can_assemble: bool,
+    pub can_extract_for_accessibility: bool,
 }
 
 impl Default for PdfPermissions {
     fn default() -> Self {
         Self {
             can_print: true,
+            can_print_high_quality: true,
             can_modify: true,
             can_copy: true,
             can_annotate: true,
             can_fill_forms: true,
             can_assemble: true,
+            can_extract_for_accessibility: true,
         }
     }
 }
@@ -80,11 +87,51 @@ pub fn parse_permissions(p_val: i32) -> PdfPermissions {
     let bits = p_val as u32;
     PdfPermissions {
         can_print: (bits & (1 << 2)) != 0,
+        can_print_high_quality: (bits & (1 << 11)) != 0,
         can_modify: (bits & (1 << 3)) != 0,
         can_copy: (bits & (1 << 4)) != 0,
         can_annotate: (bits & (1 << 5)) != 0,
         can_fill_forms: (bits & (1 << 8)) != 0,
         can_assemble: (bits & (1 << 10)) != 0,
+        can_extract_for_accessibility: (bits & (1 << 9)) != 0,
+    }
+}
+
+impl SecurityContext {
+    pub fn encryption_algorithm(&self) -> &'static str {
+        if !self.is_encrypted {
+            return "none";
+        }
+        match self.method {
+            CryptMethod::None => "none",
+            CryptMethod::Rc4 => {
+                if self.revision <= 2 {
+                    "RC4-40"
+                } else {
+                    "RC4-128"
+                }
+            }
+            CryptMethod::Aes128 => "AES-128",
+            CryptMethod::Aes256 => "AES-256",
+        }
+    }
+
+    pub fn is_authenticated(&self) -> bool {
+        !self.is_encrypted || self.file_key.is_some()
+    }
+
+    pub fn access_level(&self) -> &'static str {
+        if !self.is_encrypted || self.is_owner {
+            if self.is_encrypted && self.file_key.is_none() {
+                return "none";
+            }
+            return "owner";
+        }
+        if self.file_key.is_some() {
+            "user"
+        } else {
+            "none"
+        }
     }
 }
 
@@ -361,6 +408,44 @@ fn verify_r5_r6(
     None
 }
 
+pub fn authenticate_security_deferred(encrypt_dict: &PdfDict) -> SecurityContext {
+    let v = encrypt_dict.get("V").and_then(PdfObject::as_i64).unwrap_or(0);
+    let r = encrypt_dict.get("R").and_then(PdfObject::as_i64).unwrap_or(0) as u32;
+    let p_val = encrypt_dict.get("P").and_then(PdfObject::as_i64).unwrap_or(-1) as i32;
+    let encrypt_metadata = encrypt_dict
+        .get("EncryptMetadata")
+        .and_then(PdfObject::as_bool)
+        .unwrap_or(true);
+    let method = match v {
+        1 | 2 => CryptMethod::Rc4,
+        4 => {
+            let cfm = encrypt_dict
+                .get("CF")
+                .and_then(PdfObject::as_dict)
+                .and_then(|cf| cf.get("StdCF"))
+                .and_then(PdfObject::as_dict)
+                .and_then(|stdcf| stdcf.get("CFM"))
+                .and_then(PdfObject::as_name);
+            match cfm {
+                Some("AESV2") => CryptMethod::Aes128,
+                _ => CryptMethod::Rc4,
+            }
+        }
+        5 => CryptMethod::Aes256,
+        _ => CryptMethod::None,
+    };
+    SecurityContext {
+        is_encrypted: true,
+        requires_password: true,
+        is_owner: false,
+        permissions: parse_permissions(p_val),
+        file_key: None,
+        method,
+        revision: r,
+        encrypt_metadata,
+    }
+}
+
 pub fn authenticate_security(
     encrypt_dict: &PdfDict,
     id0: &[u8],
@@ -569,5 +654,488 @@ pub fn require_permission(
         false,
         format!("PDF owner permissions forbid action: {action}"),
         json!({ "action": action }),
+    ))
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetEncryptionOpts {
+    pub algorithm: String,
+    pub user_password: Option<String>,
+    pub owner_password: String,
+    pub permissions: Option<SetPermissionsInput>,
+    pub random_seed_hex: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetPermissionsInput {
+    pub can_print: Option<bool>,
+    pub can_print_high_quality: Option<bool>,
+    pub can_modify: Option<bool>,
+    pub can_copy: Option<bool>,
+    pub can_annotate: Option<bool>,
+    pub can_fill_forms: Option<bool>,
+    pub can_assemble: Option<bool>,
+    pub can_extract_for_accessibility: Option<bool>,
+}
+
+fn encode_permissions_p(perms: Option<&SetPermissionsInput>) -> i32 {
+    let mut bits: u32 = 0xFFFF_F0C0;
+    let p = perms.cloned().unwrap_or_default();
+    if p.can_print.unwrap_or(true) {
+        bits |= 1 << 2;
+    }
+    if p.can_modify.unwrap_or(true) {
+        bits |= 1 << 3;
+    }
+    if p.can_copy.unwrap_or(true) {
+        bits |= 1 << 4;
+    }
+    if p.can_annotate.unwrap_or(true) {
+        bits |= 1 << 5;
+    }
+    if p.can_fill_forms.unwrap_or(true) {
+        bits |= 1 << 8;
+    }
+    if p.can_extract_for_accessibility.unwrap_or(true) {
+        bits |= 1 << 9;
+    }
+    if p.can_assemble.unwrap_or(true) {
+        bits |= 1 << 10;
+    }
+    if p.can_print_high_quality.unwrap_or(true) {
+        bits |= 1 << 11;
+    }
+    bits as i32
+}
+
+struct Sha256CtrDrbg {
+    seed: [u8; 32],
+    counter: u64,
+}
+
+impl Sha256CtrDrbg {
+    fn new(seed_hex: Option<&str>, doc_bytes: &[u8]) -> Self {
+        let mut h = Sha256::new();
+        if let Some(hex) = seed_hex {
+            let clean = hex.trim();
+            let mut decoded = Vec::with_capacity(clean.len() / 2);
+            let b = clean.as_bytes();
+            let mut i = 0;
+            while i + 1 < b.len() {
+                if let Ok(s) = core::str::from_utf8(&b[i..i + 2]) {
+                    if let Ok(v) = u8::from_str_radix(s, 16) {
+                        decoded.push(v);
+                    }
+                }
+                i += 2;
+            }
+            h.update(&decoded);
+        }
+        h.update(Sha256::digest(doc_bytes));
+        h.update((doc_bytes.len() as u64).to_le_bytes());
+        Self {
+            seed: h.finalize().into(),
+            counter: 0,
+        }
+    }
+
+    fn fill_bytes(&mut self, out: &mut [u8]) {
+        let mut written = 0usize;
+        while written < out.len() {
+            let mut h = Sha256::new();
+            h.update(self.seed);
+            h.update(self.counter.to_le_bytes());
+            self.counter = self.counter.wrapping_add(1);
+            let block = h.finalize();
+            let take = (out.len() - written).min(block.len());
+            out[written..written + take].copy_from_slice(&block[..take]);
+            written += take;
+        }
+    }
+}
+
+fn encrypt_obj_bytes(
+    method: CryptMethod,
+    file_key: &[u8],
+    obj_num: u32,
+    gen_num: u16,
+    data: &[u8],
+    rng: &mut Sha256CtrDrbg,
+) -> Result<Vec<u8>, PdfWasmError> {
+    match method {
+        CryptMethod::None => Ok(data.to_vec()),
+        CryptMethod::Rc4 => {
+            let key = per_object_key(file_key, obj_num, gen_num, false);
+            Ok(rc4_crypt(&key, data))
+        }
+        CryptMethod::Aes128 => {
+            let key = per_object_key(file_key, obj_num, gen_num, true);
+            let mut iv = [0u8; 16];
+            rng.fill_bytes(&mut iv);
+            let mut out = Vec::with_capacity(16 + data.len() + 16);
+            out.extend_from_slice(&iv);
+            let mut buf = vec![0u8; data.len() + 16];
+            buf[..data.len()].copy_from_slice(data);
+            let enc = cbc::Encryptor::<Aes128>::new_from_slices(&key, &iv).map_err(|_| {
+                PdfWasmError::new(
+                    "PDF1004_WASM_TRAP",
+                    PdfDomain::Manipulate,
+                    false,
+                    "AES-128 cipher init failed.",
+                    json!({}),
+                )
+            })?;
+            let ct = enc.encrypt_padded_mut::<Pkcs7>(&mut buf, data.len()).map_err(|_| {
+                PdfWasmError::new(
+                    "PDF1004_WASM_TRAP",
+                    PdfDomain::Manipulate,
+                    false,
+                    "AES-128 PKCS#7 encryption failed.",
+                    json!({}),
+                )
+            })?;
+            out.extend_from_slice(ct);
+            Ok(out)
+        }
+        CryptMethod::Aes256 => {
+            if file_key.len() < 32 {
+                return Err(PdfWasmError::new(
+                    "PDF1004_WASM_TRAP",
+                    PdfDomain::Manipulate,
+                    false,
+                    "AES-256 file key length invalid.",
+                    json!({}),
+                ));
+            }
+            let mut iv = [0u8; 16];
+            rng.fill_bytes(&mut iv);
+            let mut out = Vec::with_capacity(16 + data.len() + 16);
+            out.extend_from_slice(&iv);
+            let mut buf = vec![0u8; data.len() + 16];
+            buf[..data.len()].copy_from_slice(data);
+            let enc = cbc::Encryptor::<Aes256>::new_from_slices(&file_key[..32], &iv).map_err(|_| {
+                PdfWasmError::new(
+                    "PDF1004_WASM_TRAP",
+                    PdfDomain::Manipulate,
+                    false,
+                    "AES-256 cipher init failed.",
+                    json!({}),
+                )
+            })?;
+            let ct = enc.encrypt_padded_mut::<Pkcs7>(&mut buf, data.len()).map_err(|_| {
+                PdfWasmError::new(
+                    "PDF1004_WASM_TRAP",
+                    PdfDomain::Manipulate,
+                    false,
+                    "AES-256 PKCS#7 encryption failed.",
+                    json!({}),
+                )
+            })?;
+            out.extend_from_slice(ct);
+            Ok(out)
+        }
+    }
+}
+
+fn encrypt_object_recursive(
+    obj: &mut PdfObject,
+    method: CryptMethod,
+    file_key: &[u8],
+    id: (u32, u16),
+    rng: &mut Sha256CtrDrbg,
+    depth: usize,
+) -> Result<(), PdfWasmError> {
+    if depth > 128 {
+        return Err(PdfWasmError::circular_reference(id.0, id.1));
+    }
+    match obj {
+        PdfObject::Str(bytes) => {
+            *bytes = encrypt_obj_bytes(method, file_key, id.0, id.1, bytes, rng)?;
+        }
+        PdfObject::Array(arr) => {
+            for item in arr {
+                encrypt_object_recursive(item, method, file_key, id, rng, depth + 1)?;
+            }
+        }
+        PdfObject::Dict(dict) => {
+            for v in dict.values_mut() {
+                encrypt_object_recursive(v, method, file_key, id, rng, depth + 1)?;
+            }
+        }
+        PdfObject::Stream { dict, data } => {
+            for v in dict.values_mut() {
+                encrypt_object_recursive(v, method, file_key, id, rng, depth + 1)?;
+            }
+            *data = encrypt_obj_bytes(method, file_key, id.0, id.1, data, rng)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub fn remove_pdf_encryption(ctx: &crate::store::PdfDocContext) -> Result<Vec<u8>, PdfWasmError> {
+    if ctx.security.is_encrypted && !ctx.security.is_owner {
+        return Err(PdfWasmError::new(
+            "PDF2003_PERMISSION_DENIED",
+            PdfDomain::Parse,
+            false,
+            "Removing PDF encryption requires owner password authentication.",
+            json!({ "action": "removeEncryption" }),
+        ));
+    }
+    let mut objects = ctx.document.objects.clone();
+    let mut trailer = ctx.document.trailer.clone();
+    if let Some(enc_id) = trailer.remove("Encrypt").and_then(|o| o.as_ref()) {
+        objects.remove(&enc_id);
+    }
+    Ok(crate::manipulate::serialize_pdf_preserving_encrypt(
+        &objects, &trailer,
+    ))
+}
+
+pub fn set_pdf_encryption(
+    ctx: &crate::store::PdfDocContext,
+    opts: &SetEncryptionOpts,
+) -> Result<Vec<u8>, PdfWasmError> {
+    if ctx.security.is_encrypted && !ctx.security.is_owner {
+        return Err(PdfWasmError::new(
+            "PDF2003_PERMISSION_DENIED",
+            PdfDomain::Parse,
+            false,
+            "Changing PDF encryption requires owner password authentication.",
+            json!({ "action": "setEncryption" }),
+        ));
+    }
+
+    let (method, v, r, key_len_bytes): (CryptMethod, i64, u32, usize) =
+        match opts.algorithm.as_str() {
+            "RC4-40" => (CryptMethod::Rc4, 1, 2, 5),
+            "RC4-128" => (CryptMethod::Rc4, 2, 3, 16),
+            "AES-128" => (CryptMethod::Aes128, 4, 4, 16),
+            "AES-256" => (CryptMethod::Aes256, 5, 6, 32),
+            other => {
+                return Err(PdfWasmError::new(
+                    "PDF1006_INVALID_TOOL_ARGS",
+                    PdfDomain::Manipulate,
+                    true,
+                    format!("Unsupported encryption algorithm '{other}'."),
+                    json!({ "algorithm": other }),
+                ));
+            }
+        };
+
+    let p_val = encode_permissions_p(opts.permissions.as_ref());
+    let user_pw = opts.user_password.as_deref().unwrap_or("");
+    let owner_pw = opts.owner_password.as_str();
+
+    let mut objects = ctx.document.objects.clone();
+    let mut trailer = ctx.document.trailer.clone();
+    if let Some(old_enc) = trailer.remove("Encrypt").and_then(|o| o.as_ref()) {
+        objects.remove(&old_enc);
+    }
+
+    let mut rng = Sha256CtrDrbg::new(opts.random_seed_hex.as_deref(), &ctx.raw_bytes);
+    let mut id0 = vec![0u8; 16];
+    rng.fill_bytes(&mut id0);
+    trailer.insert(
+        "ID".to_string(),
+        PdfObject::Array(vec![PdfObject::Str(id0.clone()), PdfObject::Str(id0.clone())]),
+    );
+
+    let mut enc_dict = std::collections::BTreeMap::new();
+    enc_dict.insert("Filter".to_string(), PdfObject::Name("Standard".to_string()));
+    enc_dict.insert("V".to_string(), PdfObject::Int(v));
+    enc_dict.insert("R".to_string(), PdfObject::Int(i64::from(r)));
+    enc_dict.insert("P".to_string(), PdfObject::Int(i64::from(p_val)));
+    enc_dict.insert(
+        "Length".to_string(),
+        PdfObject::Int((key_len_bytes * 8) as i64),
+    );
+
+    let file_key: Vec<u8>;
+    if v == 5 {
+        let mut fk = [0u8; 32];
+        rng.fill_bytes(&mut fk);
+        file_key = fk.to_vec();
+
+        let mut u_val_salt = [0u8; 8];
+        let mut u_key_salt = [0u8; 8];
+        rng.fill_bytes(&mut u_val_salt);
+        rng.fill_bytes(&mut u_key_salt);
+        let u_hash = r6_kdf(user_pw.as_bytes(), &u_val_salt, &[]);
+        let mut u_entry = Vec::with_capacity(48);
+        u_entry.extend_from_slice(&u_hash);
+        u_entry.extend_from_slice(&u_val_salt);
+        u_entry.extend_from_slice(&u_key_salt);
+
+        let ue_key = r6_kdf(user_pw.as_bytes(), &u_key_salt, &[]);
+        let zero_iv = [0u8; 16];
+        let mut ue_buf = fk.to_vec();
+        let enc_ue = cbc::Encryptor::<Aes256>::new_from_slices(&ue_key, &zero_iv).map_err(|_| {
+            PdfWasmError::new(
+                "PDF1004_WASM_TRAP",
+                PdfDomain::Manipulate,
+                false,
+                "AES-256 UE init failed.",
+                json!({}),
+            )
+        })?;
+        enc_ue.encrypt_padded_mut::<NoPadding>(&mut ue_buf, 32).map_err(|_| {
+            PdfWasmError::new(
+                "PDF1004_WASM_TRAP",
+                PdfDomain::Manipulate,
+                false,
+                "AES-256 UE encrypt failed.",
+                json!({}),
+            )
+        })?;
+
+        let mut o_val_salt = [0u8; 8];
+        let mut o_key_salt = [0u8; 8];
+        rng.fill_bytes(&mut o_val_salt);
+        rng.fill_bytes(&mut o_key_salt);
+        let o_hash = r6_kdf(owner_pw.as_bytes(), &o_val_salt, &u_entry);
+        let mut o_entry = Vec::with_capacity(48);
+        o_entry.extend_from_slice(&o_hash);
+        o_entry.extend_from_slice(&o_val_salt);
+        o_entry.extend_from_slice(&o_key_salt);
+
+        let oe_key = r6_kdf(owner_pw.as_bytes(), &o_key_salt, &u_entry);
+        let mut oe_buf = fk.to_vec();
+        let enc_oe = cbc::Encryptor::<Aes256>::new_from_slices(&oe_key, &zero_iv).map_err(|_| {
+            PdfWasmError::new(
+                "PDF1004_WASM_TRAP",
+                PdfDomain::Manipulate,
+                false,
+                "AES-256 OE init failed.",
+                json!({}),
+            )
+        })?;
+        enc_oe.encrypt_padded_mut::<NoPadding>(&mut oe_buf, 32).map_err(|_| {
+            PdfWasmError::new(
+                "PDF1004_WASM_TRAP",
+                PdfDomain::Manipulate,
+                false,
+                "AES-256 OE encrypt failed.",
+                json!({}),
+            )
+        })?;
+
+        let mut perms_plain = [0u8; 16];
+        perms_plain[..4].copy_from_slice(&p_val.to_le_bytes());
+        perms_plain[4..8].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+        perms_plain[8] = b'T';
+        perms_plain[9..12].copy_from_slice(b"adb");
+        let cipher = Aes256::new_from_slice(&fk).map_err(|_| {
+            PdfWasmError::new(
+                "PDF1004_WASM_TRAP",
+                PdfDomain::Manipulate,
+                false,
+                "AES-256 key init failed",
+                json!({}),
+            )
+        })?;
+        let mut ga = aes::Block::from(perms_plain);
+        aes::cipher::BlockEncrypt::encrypt_block(&cipher, &mut ga);
+        let perms_enc: [u8; 16] = ga.into();
+
+        enc_dict.insert("U".to_string(), PdfObject::Str(u_entry));
+        enc_dict.insert("UE".to_string(), PdfObject::Str(ue_buf));
+        enc_dict.insert("O".to_string(), PdfObject::Str(o_entry));
+        enc_dict.insert("OE".to_string(), PdfObject::Str(oe_buf));
+        enc_dict.insert("Perms".to_string(), PdfObject::Str(perms_enc.to_vec()));
+
+        let mut stdcf = std::collections::BTreeMap::new();
+        stdcf.insert("AuthEvent".to_string(), PdfObject::Name("DocOpen".to_string()));
+        stdcf.insert("CFM".to_string(), PdfObject::Name("AESV3".to_string()));
+        stdcf.insert("Length".to_string(), PdfObject::Int(32));
+        let mut cf = std::collections::BTreeMap::new();
+        cf.insert("StdCF".to_string(), PdfObject::Dict(stdcf));
+        enc_dict.insert("CF".to_string(), PdfObject::Dict(cf));
+        enc_dict.insert("StmF".to_string(), PdfObject::Name("StdCF".to_string()));
+        enc_dict.insert("StrF".to_string(), PdfObject::Name("StdCF".to_string()));
+    } else {
+        // R=2,3,4
+        let opw = if owner_pw.is_empty() {
+            user_pw.as_bytes()
+        } else {
+            owner_pw.as_bytes()
+        };
+        let mut o_digest = Md5::digest(pad_password(opw)).to_vec();
+        if r >= 3 {
+            for _ in 0..50 {
+                o_digest = Md5::digest(&o_digest[..key_len_bytes]).to_vec();
+            }
+        }
+        let owner_key = &o_digest[..key_len_bytes];
+        let mut o_entry = pad_password(user_pw.as_bytes()).to_vec();
+        if r == 2 {
+            o_entry = rc4_crypt(owner_key, &o_entry);
+        } else {
+            o_entry = rc4_crypt(owner_key, &o_entry);
+            for i in 1u8..=19 {
+                let iter_key: Vec<u8> = owner_key.iter().map(|&b| b ^ i).collect();
+                o_entry = rc4_crypt(&iter_key, &o_entry);
+            }
+        }
+
+        let fk = compute_key_r2_r4(
+            user_pw.as_bytes(),
+            &o_entry,
+            p_val,
+            &id0,
+            r,
+            key_len_bytes,
+            true,
+        );
+        file_key = fk.clone();
+
+        let u_entry = if r == 2 {
+            rc4_crypt(&fk, &PDF_PADDING)
+        } else {
+            let mut h = Md5::new();
+            h.update(PDF_PADDING);
+            h.update(&id0);
+            let mut u = rc4_crypt(&fk, &h.finalize());
+            for i in 1u8..=19 {
+                let iter_key: Vec<u8> = fk.iter().map(|&b| b ^ i).collect();
+                u = rc4_crypt(&iter_key, &u);
+            }
+            u.resize(32, 0);
+            u
+        };
+
+        enc_dict.insert("O".to_string(), PdfObject::Str(o_entry));
+        enc_dict.insert("U".to_string(), PdfObject::Str(u_entry));
+
+        if v == 4 {
+            let mut stdcf = std::collections::BTreeMap::new();
+            stdcf.insert("AuthEvent".to_string(), PdfObject::Name("DocOpen".to_string()));
+            stdcf.insert("CFM".to_string(), PdfObject::Name("AESV2".to_string()));
+            stdcf.insert("Length".to_string(), PdfObject::Int(16));
+            let mut cf = std::collections::BTreeMap::new();
+            cf.insert("StdCF".to_string(), PdfObject::Dict(stdcf));
+            enc_dict.insert("CF".to_string(), PdfObject::Dict(cf));
+            enc_dict.insert("StmF".to_string(), PdfObject::Name("StdCF".to_string()));
+            enc_dict.insert("StrF".to_string(), PdfObject::Name("StdCF".to_string()));
+        }
+    }
+
+    let obj_ids: Vec<(u32, u16)> = objects.keys().copied().collect();
+    for id in obj_ids {
+        if let Some(obj) = objects.get_mut(&id) {
+            encrypt_object_recursive(obj, method, &file_key, id, &mut rng, 0)?;
+        }
+    }
+
+    let next_id = objects.keys().map(|(o, _)| *o).max().unwrap_or(1) + 1;
+    let enc_id = (next_id, 0);
+    objects.insert(enc_id, PdfObject::Dict(enc_dict));
+    trailer.insert("Encrypt".to_string(), PdfObject::Ref(enc_id.0, 0));
+
+    Ok(crate::manipulate::serialize_pdf_preserving_encrypt(
+        &objects, &trailer,
     ))
 }

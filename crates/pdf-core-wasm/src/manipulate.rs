@@ -167,6 +167,23 @@ pub fn strip_dangerous_actions(objects: &mut BTreeMap<PdfObjId, PdfObject>, trai
     }
 }
 
+fn write_escaped_pdf_name(name: &str, out: &mut Vec<u8>) {
+    out.push(b'/');
+    for &b in name.as_bytes() {
+        let needs_escape = b <= 0x20
+            || b >= 0x7F
+            || matches!(
+                b,
+                b'#' | b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+            );
+        if needs_escape {
+            out.extend_from_slice(format!("#{b:02X}").as_bytes());
+        } else {
+            out.push(b);
+        }
+    }
+}
+
 pub fn format_pdf_obj(obj: &PdfObject, out: &mut Vec<u8>) {
     match obj {
         PdfObject::Null => out.extend_from_slice(b"null"),
@@ -178,8 +195,7 @@ pub fn format_pdf_obj(obj: &PdfObject, out: &mut Vec<u8>) {
             out.extend_from_slice(if trimmed.is_empty() { b"0" } else { trimmed.as_bytes() });
         }
         PdfObject::Name(n) => {
-            out.push(b'/');
-            out.extend_from_slice(n.as_bytes());
+            write_escaped_pdf_name(n, out);
         }
         PdfObject::Str(bytes) => {
             out.push(b'<');
@@ -201,8 +217,7 @@ pub fn format_pdf_obj(obj: &PdfObject, out: &mut Vec<u8>) {
         PdfObject::Dict(dict) => {
             out.extend_from_slice(b"<< ");
             for (k, v) in dict {
-                out.push(b'/');
-                out.extend_from_slice(k.as_bytes());
+                write_escaped_pdf_name(k, out);
                 out.push(b' ');
                 format_pdf_obj(v, out);
                 out.push(b' ');
@@ -224,6 +239,21 @@ pub fn format_pdf_obj(obj: &PdfObject, out: &mut Vec<u8>) {
 }
 
 pub fn serialize_pdf(objects: &BTreeMap<PdfObjId, PdfObject>, trailer: &PdfDict) -> Vec<u8> {
+    serialize_pdf_inner(objects, trailer, false)
+}
+
+pub fn serialize_pdf_preserving_encrypt(
+    objects: &BTreeMap<PdfObjId, PdfObject>,
+    trailer: &PdfDict,
+) -> Vec<u8> {
+    serialize_pdf_inner(objects, trailer, true)
+}
+
+fn serialize_pdf_inner(
+    objects: &BTreeMap<PdfObjId, PdfObject>,
+    trailer: &PdfDict,
+    keep_encrypt: bool,
+) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
 
@@ -249,7 +279,9 @@ pub fn serialize_pdf(objects: &BTreeMap<PdfObjId, PdfObject>, trailer: &PdfDict)
     let mut t = trailer.clone();
     t.insert("Size".to_string(), PdfObject::Int((max_id + 1) as i64));
     t.remove("Prev");
-    t.remove("Encrypt");
+    if !keep_encrypt {
+        t.remove("Encrypt");
+    }
     t.remove("XRefStm");
 
     out.extend_from_slice(b"trailer\n");
@@ -691,4 +723,434 @@ pub fn delete_pages(ctx: &PdfDocContext, opts: &DeletePagesOpts) -> Result<Vec<u
             strip_dangerous_actions: opts.strip_dangerous_actions,
         },
     )
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetMetadataOpts {
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub subject: Option<String>,
+    pub keywords: Option<String>,
+    pub creator: Option<String>,
+    pub producer: Option<String>,
+    pub creation_date: Option<String>,
+    pub mod_date: Option<String>,
+    pub trapped: Option<String>,
+    pub language: Option<String>,
+    pub incremental: Option<bool>,
+}
+
+fn encode_pdf_text_string(s: &str) -> Vec<u8> {
+    if s.is_ascii() {
+        s.as_bytes().to_vec()
+    } else {
+        let mut out = vec![0xFE, 0xFF];
+        for u in s.encode_utf16() {
+            out.extend_from_slice(&u.to_be_bytes());
+        }
+        out
+    }
+}
+
+pub fn set_metadata(ctx: &PdfDocContext, opts: &SetMetadataOpts) -> Result<Vec<u8>, PdfWasmError> {
+    require_permission(&ctx.security, |p| p.can_modify, "setMetadata")?;
+    let incremental = opts.incremental.unwrap_or(false);
+    if incremental && ctx.document.repaired {
+        return Err(PdfWasmError::new(
+            "PDF4006_INCREMENTAL_SAVE_UNSUPPORTED",
+            PdfDomain::Manipulate,
+            true,
+            "Incremental save is unsupported on repaired xref tables.",
+            json!({ "reason": "repaired-xref" }),
+        ));
+    }
+    let mut objects = ctx.document.objects.clone();
+    let mut trailer = ctx.document.trailer.clone();
+    let mut next_id = objects.keys().map(|(o, _)| *o).max().unwrap_or(1) + 1;
+    let mut modified_ids: BTreeSet<PdfObjId> = BTreeSet::new();
+
+    let info_id = if let Some(id) = trailer.get("Info").and_then(PdfObject::as_ref) {
+        id
+    } else {
+        let new_id = (next_id, 0);
+        next_id += 1;
+        objects.insert(new_id, PdfObject::Dict(BTreeMap::new()));
+        trailer.insert("Info".to_string(), PdfObject::Ref(new_id.0, 0));
+        new_id
+    };
+
+    if let Some(PdfObject::Dict(ref mut info)) = objects.get_mut(&info_id) {
+        let mut set_str = |k: &str, v: &Option<String>| {
+            if let Some(val) = v {
+                info.insert(k.to_string(), PdfObject::Str(encode_pdf_text_string(val)));
+            }
+        };
+        set_str("Title", &opts.title);
+        set_str("Author", &opts.author);
+        set_str("Subject", &opts.subject);
+        set_str("Keywords", &opts.keywords);
+        set_str("Creator", &opts.creator);
+        set_str("Producer", &opts.producer);
+        set_str("CreationDate", &opts.creation_date);
+        set_str("ModDate", &opts.mod_date);
+        if let Some(ref trapped) = opts.trapped {
+            let norm = match trapped.as_str() {
+                "True" | "true" => "True",
+                "False" | "false" => "False",
+                _ => "Unknown",
+            };
+            info.insert("Trapped".to_string(), PdfObject::Name(norm.to_string()));
+        }
+        modified_ids.insert(info_id);
+    }
+
+    if let Some(ref lang) = opts.language {
+        if let Some(root_id) = trailer.get("Root").and_then(PdfObject::as_ref) {
+            if let Some(PdfObject::Dict(ref mut root)) = objects.get_mut(&root_id) {
+                root.insert("Lang".to_string(), PdfObject::Str(encode_pdf_text_string(lang)));
+                modified_ids.insert(root_id);
+            }
+        }
+    }
+
+    if incremental {
+        let mut mod_map = BTreeMap::new();
+        for id in modified_ids {
+            if let Some(obj) = objects.get(&id) {
+                mod_map.insert(id, obj.clone());
+            }
+        }
+        return Ok(crate::incremental::write_incremental_update(
+            &ctx.raw_bytes,
+            ctx.document.startxref_offset.unwrap_or(0),
+            ctx.document.xref_format,
+            &mod_map,
+            &trailer,
+            next_id,
+        ));
+    }
+
+    Ok(serialize_pdf(&objects, &trailer))
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbedPagePlacement {
+    pub source_page_index: usize,
+    pub target_page_index: usize,
+    pub x_pt: Option<f64>,
+    pub y_pt: Option<f64>,
+    pub scale: Option<f64>,
+    pub rotation: Option<u16>,
+    pub opacity: Option<f64>,
+    pub layer: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbedPdfPagesOpts {
+    pub placements: Vec<EmbedPagePlacement>,
+    pub incremental: Option<bool>,
+}
+
+pub fn embed_pdf_pages(
+    target_ctx: &PdfDocContext,
+    source_ctx: &PdfDocContext,
+    opts: &EmbedPdfPagesOpts,
+) -> Result<Vec<u8>, PdfWasmError> {
+    require_permission(&target_ctx.security, |p| p.can_modify, "embedPdfPages")?;
+    let incremental = opts.incremental.unwrap_or(false);
+    if incremental && target_ctx.document.repaired {
+        return Err(PdfWasmError::new(
+            "PDF4006_INCREMENTAL_SAVE_UNSUPPORTED",
+            PdfDomain::Manipulate,
+            true,
+            "Incremental save is unsupported on repaired xref tables.",
+            json!({ "reason": "repaired-xref" }),
+        ));
+    }
+    let mut objects = target_ctx.document.objects.clone();
+    let trailer = target_ctx.document.trailer.clone();
+    let mut next_id = objects.keys().map(|(o, _)| *o).max().unwrap_or(1) + 1;
+    let mut total_decompressed = 0usize;
+    let mut modified_ids: BTreeSet<PdfObjId> = BTreeSet::new();
+    let mut cached_forms: BTreeMap<usize, PdfObjId> = BTreeMap::new();
+
+    for (idx, p) in opts.placements.iter().enumerate() {
+        let src_page = source_ctx
+            .document
+            .pages
+            .get(p.source_page_index)
+            .ok_or_else(|| {
+                PdfWasmError::page_out_of_range(
+                    p.source_page_index,
+                    source_ctx.document.pages.len(),
+                )
+            })?;
+        let dst_page = target_ctx
+            .document
+            .pages
+            .get(p.target_page_index)
+            .ok_or_else(|| {
+                PdfWasmError::page_out_of_range(
+                    p.target_page_index,
+                    target_ctx.document.pages.len(),
+                )
+            })?;
+
+        let form_id = if let Some(&existing_form_id) = cached_forms.get(&p.source_page_index) {
+            existing_form_id
+        } else {
+            let mut combined_src = Vec::new();
+            for (cid, sdict, raw) in &src_page.contents {
+                let dec = crate::parser::decode_stream_bounded(
+                    sdict,
+                    raw,
+                    *cid,
+                    &source_ctx.security,
+                    false,
+                    &source_ctx.document.limits,
+                    &mut total_decompressed,
+                )?;
+                combined_src.extend_from_slice(&dec);
+                combined_src.push(b'\n');
+            }
+
+            let mut src_res_copied = BTreeMap::new();
+            if let Some(src_res) = source_ctx
+                .document
+                .get_obj(src_page.obj_id)
+                .and_then(|o| source_ctx.document.resolve_dict(o))
+                .and_then(|d| d.get("Resources"))
+                .and_then(|r| source_ctx.document.resolve_dict(r))
+            {
+                let mut remap = BTreeMap::new();
+                let mut needed = BTreeSet::new();
+                for val in src_res.values() {
+                    collect_object_refs(val, &source_ctx.document.objects, &mut needed, 0);
+                }
+                for old_id in needed {
+                    let new_id = (next_id, 0);
+                    next_id += 1;
+                    remap.insert(old_id, new_id);
+                }
+                for (old_id, new_id) in &remap {
+                    if let Some(obj) = source_ctx.document.objects.get(old_id) {
+                        let mut cloned = obj.clone();
+                        remap_object_refs(&mut cloned, &remap, 0);
+                        objects.insert(*new_id, cloned);
+                        modified_ids.insert(*new_id);
+                    }
+                }
+                for (k, v) in src_res {
+                    let mut cloned = v.clone();
+                    remap_object_refs(&mut cloned, &remap, 0);
+                    src_res_copied.insert(k.clone(), cloned);
+                }
+            }
+
+            let new_form_id = (next_id, 0);
+            next_id += 1;
+            let mut form_dict = BTreeMap::new();
+            form_dict.insert("Type".to_string(), PdfObject::Name("XObject".to_string()));
+            form_dict.insert("Subtype".to_string(), PdfObject::Name("Form".to_string()));
+            form_dict.insert(
+                "BBox".to_string(),
+                PdfObject::Array(vec![
+                    PdfObject::Real(src_page.crop_box.x),
+                    PdfObject::Real(src_page.crop_box.y),
+                    PdfObject::Real(src_page.crop_box.x + src_page.crop_box.width),
+                    PdfObject::Real(src_page.crop_box.y + src_page.crop_box.height),
+                ]),
+            );
+            if !src_res_copied.is_empty() {
+                form_dict.insert("Resources".to_string(), PdfObject::Dict(src_res_copied));
+            }
+            objects.insert(
+                new_form_id,
+                PdfObject::Stream {
+                    dict: form_dict,
+                    data: combined_src,
+                },
+            );
+            modified_ids.insert(new_form_id);
+            cached_forms.insert(p.source_page_index, new_form_id);
+            new_form_id
+        };
+
+        let xname = format!("EmPg{idx}");
+        let sc = p.scale.filter(|v| v.is_finite()).unwrap_or(1.0);
+        let x = p.x_pt.filter(|v| v.is_finite()).unwrap_or(0.0);
+        let y = p.y_pt.filter(|v| v.is_finite()).unwrap_or(0.0);
+        let rad = f64::from(p.rotation.unwrap_or(0)).to_radians();
+        let cos_r = rad.cos();
+        let sin_r = rad.sin();
+        let a = sc * cos_r;
+        let b = sc * sin_r;
+        let c = -sc * sin_r;
+        let d = sc * cos_r;
+
+        let mut gs_name: Option<String> = None;
+        let mut gs_id_opt: Option<PdfObjId> = None;
+        if let Some(op) = p.opacity.filter(|v| v.is_finite() && *v < 0.999) {
+            let gid = (next_id, 0);
+            next_id += 1;
+            let mut gdict = BTreeMap::new();
+            gdict.insert("Type".to_string(), PdfObject::Name("ExtGState".to_string()));
+            gdict.insert("ca".to_string(), PdfObject::Real(op.clamp(0.0, 1.0)));
+            gdict.insert("CA".to_string(), PdfObject::Real(op.clamp(0.0, 1.0)));
+            objects.insert(gid, PdfObject::Dict(gdict));
+            modified_ids.insert(gid);
+            gs_name = Some(format!("EmGS{idx}"));
+            gs_id_opt = Some(gid);
+        }
+
+        let gs_op = gs_name
+            .as_ref()
+            .map(|n| format!("/{n} gs\n"))
+            .unwrap_or_default();
+        let draw_stream = format!(
+            "q\n{gs_op}{a:.4} {b:.4} {c:.4} {d:.4} {x:.2} {y:.2} cm\n/{xname} Do\nQ\n"
+        );
+        let wrap_id = (next_id, 0);
+        next_id += 1;
+        objects.insert(
+            wrap_id,
+            PdfObject::Stream {
+                dict: BTreeMap::new(),
+                data: draw_stream.into_bytes(),
+            },
+        );
+        modified_ids.insert(wrap_id);
+
+        let mut res = objects
+            .get(&dst_page.obj_id)
+            .and_then(PdfObject::as_dict)
+            .and_then(|pd| pd.get("Resources"))
+            .and_then(|r| match r {
+                PdfObject::Dict(d) => Some(d.clone()),
+                PdfObject::Ref(o, g) => objects.get(&(*o, *g)).and_then(PdfObject::as_dict).cloned(),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let mut xobjs = res
+            .get("XObject")
+            .and_then(|x| match x {
+                PdfObject::Dict(d) => Some(d.clone()),
+                PdfObject::Ref(o, g) => objects.get(&(*o, *g)).and_then(PdfObject::as_dict).cloned(),
+                _ => None,
+            })
+            .unwrap_or_default();
+        xobjs.insert(xname, PdfObject::Ref(form_id.0, 0));
+        res.insert("XObject".to_string(), PdfObject::Dict(xobjs));
+        if let (Some(gn), Some(gid)) = (gs_name, gs_id_opt) {
+            let mut gss = res
+                .get("ExtGState")
+                .and_then(|g| match g {
+                    PdfObject::Dict(d) => Some(d.clone()),
+                    PdfObject::Ref(o, gg) => objects.get(&(*o, *gg)).and_then(PdfObject::as_dict).cloned(),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            gss.insert(gn, PdfObject::Ref(gid.0, 0));
+            res.insert("ExtGState".to_string(), PdfObject::Dict(gss));
+        }
+
+        if let Some(PdfObject::Dict(ref mut pdict)) = objects.get_mut(&dst_page.obj_id) {
+            let mut contents = match pdict.get("Contents").cloned() {
+                Some(PdfObject::Array(a)) => a,
+                Some(other) => vec![other],
+                None => Vec::new(),
+            };
+            if p.layer.as_deref() == Some("background") {
+                contents.insert(0, PdfObject::Ref(wrap_id.0, 0));
+            } else {
+                contents.push(PdfObject::Ref(wrap_id.0, 0));
+            }
+            pdict.insert("Contents".to_string(), PdfObject::Array(contents));
+            pdict.insert("Resources".to_string(), PdfObject::Dict(res));
+            modified_ids.insert(dst_page.obj_id);
+        }
+    }
+
+    if incremental {
+        let mut mod_map = BTreeMap::new();
+        for id in modified_ids {
+            if let Some(obj) = objects.get(&id) {
+                mod_map.insert(id, obj.clone());
+            }
+        }
+        return Ok(crate::incremental::write_incremental_update(
+            &target_ctx.raw_bytes,
+            target_ctx.document.startxref_offset.unwrap_or(0),
+            target_ctx.document.xref_format,
+            &mod_map,
+            &trailer,
+            next_id,
+        ));
+    }
+
+    strip_dangerous_actions(&mut objects, &trailer);
+    Ok(serialize_pdf(&objects, &trailer))
+}
+
+fn collect_object_refs(
+    obj: &PdfObject,
+    all: &BTreeMap<PdfObjId, PdfObject>,
+    visited: &mut BTreeSet<PdfObjId>,
+    depth: usize,
+) {
+    if depth > 128 {
+        return;
+    }
+    match obj {
+        PdfObject::Ref(o, g) => {
+            let id = (*o, *g);
+            if visited.insert(id) {
+                if let Some(inner) = all.get(&id) {
+                    collect_object_refs(inner, all, visited, depth + 1);
+                }
+            }
+        }
+        PdfObject::Array(arr) => {
+            for item in arr {
+                collect_object_refs(item, all, visited, depth + 1);
+            }
+        }
+        PdfObject::Dict(d) | PdfObject::Stream { dict: d, .. } => {
+            for (k, v) in d {
+                if k == "Parent" {
+                    continue;
+                }
+                collect_object_refs(v, all, visited, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn remap_object_refs(obj: &mut PdfObject, remap: &BTreeMap<PdfObjId, PdfObjId>, depth: usize) {
+    if depth > 128 {
+        return;
+    }
+    match obj {
+        PdfObject::Ref(o, g) => {
+            if let Some(&(no, ng)) = remap.get(&(*o, *g)) {
+                *o = no;
+                *g = ng;
+            }
+        }
+        PdfObject::Array(arr) => {
+            for item in arr {
+                remap_object_refs(item, remap, depth + 1);
+            }
+        }
+        PdfObject::Dict(d) | PdfObject::Stream { dict: d, .. } => {
+            for v in d.values_mut() {
+                remap_object_refs(v, remap, depth + 1);
+            }
+        }
+        _ => {}
+    }
 }

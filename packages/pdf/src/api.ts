@@ -3,7 +3,9 @@ import {
   type AcroFormField,
   type ApplyEditsOptions,
   type ConvertPdfAOptions,
+  type CreateFormFieldsOptions,
   type EmbedOcrOptions,
+  type EmbedPdfPagesOptions,
   type ExtractTablesOptions,
   type ExtractTextOptions,
   type FillFormOptions,
@@ -19,18 +21,26 @@ import {
   type PdfArchivalReport,
   type PdfCallOptions,
   type PdfDocumentHandle,
+  type PdfEncryptionOptions,
   type PdfInput,
   type PdfInspection,
   type PdfLayerInfo,
+  type PdfMetadata,
   type PdfOpenOptions,
   type PdfOutlineNode,
+  type PdfPageBoxes,
   type PdfPageImageInfo,
   type PdfPageRotation,
   type PdfPageText,
+  type PdfPathBuilder,
   type PdfSearchMatch,
   type PdfTable,
+  type PdfTextMetrics,
+  type PdfVectorDrawOp,
   type PdfWasmInitOptions,
+  type PdfWindingRule,
   type SearchTextOptions,
+  type SetMetadataOptions,
   type SplitPdfOptions,
 } from "./types.js";
 import { normalizePdfInput, setCoreWasmSource } from "./wasm-bridge.js";
@@ -112,7 +122,9 @@ function createDocumentHandle(
 
   return {
     id: String(handleId),
-    pageCount,
+    get pageCount(): number {
+      return pageCount;
+    },
     async inspect(options?: PdfCallOptions): Promise<PdfInspection> {
       ensureActive();
       return schedulePdfOp<PdfInspection>(
@@ -390,6 +402,7 @@ function createDocumentHandle(
               formValues: options.formValues,
               saveMode: options.saveMode,
               flatten: options.flatten,
+              subsetFonts: options.subsetFonts,
               stripDangerousActions: options.stripDangerousActions,
               fonts,
             },
@@ -398,6 +411,45 @@ function createDocumentHandle(
           options.signal,
         ),
       );
+    },
+    async authenticate(
+      password: string,
+      options?: PdfCallOptions,
+    ): Promise<PdfInspection> {
+      ensureActive();
+      return schedulePdfOp<PdfInspection>(
+        "authenticate",
+        { handleId, password },
+        2,
+        options?.signal,
+      );
+    },
+    async reloadFromBytes(
+      bytes: PdfInput,
+      options?: PdfOpenOptions,
+    ): Promise<PdfInspection> {
+      ensureActive();
+      const raw = await normalizePdfInput(bytes);
+      const reloaded = await schedulePdfOp<{
+        readonly handleId: number;
+        readonly pageCount: number;
+      }>(
+        "reload",
+        {
+          handleId,
+          bytes: raw,
+          options: {
+            password: options?.password,
+            allowEncryptedInspect: options?.allowEncryptedInspect,
+            limits: options?.limits,
+          },
+        },
+        2,
+        options?.signal,
+      );
+      setHandleBytes(handleId, raw);
+      pageCount = reloaded.pageCount;
+      return this.inspect(options);
     },
     async dispose(): Promise<void> {
       if (disposed) {
@@ -427,6 +479,7 @@ export async function openPdf(
       bytes,
       options: {
         password: options?.password,
+        allowEncryptedInspect: options?.allowEncryptedInspect,
         limits: options?.limits,
       },
     },
@@ -731,11 +784,331 @@ export async function generatePdf(
           footerText: spec.footerText,
           pagination: spec.pagination,
           blocks: mappedBlocks,
+          extGStates: spec.extGStates,
+          shadings: spec.shadings,
+          patterns: spec.patterns?.map((pat) =>
+            pat.kind === "image"
+              ? { ...pat, imageBytes: Array.from(pat.imageBytes) }
+              : pat,
+          ),
+          formXObjects: spec.formXObjects,
+          subsetFonts: spec.subsetFonts,
           fonts,
         },
       },
       2,
       options?.signal,
+    ),
+  );
+}
+
+export function createPdfPath(): PdfPathBuilder {
+  const segments: string[] = [];
+  const builder: PdfPathBuilder = {
+    moveTo(x: number, y: number): PdfPathBuilder {
+      segments.push(`M ${x} ${y}`);
+      return builder;
+    },
+    lineTo(x: number, y: number): PdfPathBuilder {
+      segments.push(`L ${x} ${y}`);
+      return builder;
+    },
+    cubicCurveTo(
+      cx1: number,
+      cy1: number,
+      cx2: number,
+      cy2: number,
+      x: number,
+      y: number,
+    ): PdfPathBuilder {
+      segments.push(`C ${cx1} ${cy1} ${cx2} ${cy2} ${x} ${y}`);
+      return builder;
+    },
+    quadraticCurveTo(
+      cx: number,
+      cy: number,
+      x: number,
+      y: number,
+    ): PdfPathBuilder {
+      segments.push(`Q ${cx} ${cy} ${x} ${y}`);
+      return builder;
+    },
+    closePath(): PdfPathBuilder {
+      segments.push("Z");
+      return builder;
+    },
+    svgPath(d: string): PdfPathBuilder {
+      if (d.trim().length > 0) {
+        segments.push(d.trim());
+      }
+      return builder;
+    },
+    toSvgPathData(): string {
+      return segments.join(" ");
+    },
+    fill(options?: {
+      readonly color?: string | undefined;
+      readonly windingRule?: PdfWindingRule | undefined;
+      readonly extGStateId?: string | undefined;
+    }): PdfVectorDrawOp {
+      return {
+        pathData: segments.join(" "),
+        fillColor: options?.color ?? "#000000",
+        windingRule: options?.windingRule,
+        extGStateId: options?.extGStateId,
+      };
+    },
+    stroke(options?: {
+      readonly color?: string | undefined;
+      readonly strokeWidthPt?: number | undefined;
+      readonly extGStateId?: string | undefined;
+    }): PdfVectorDrawOp {
+      return {
+        pathData: segments.join(" "),
+        strokeColor: options?.color ?? "#000000",
+        strokeWidthPt: options?.strokeWidthPt ?? 1,
+        extGStateId: options?.extGStateId,
+      };
+    },
+  };
+  return builder;
+}
+
+export function drawSvgPath(
+  pathData: string,
+  options?: Omit<PdfVectorDrawOp, "pathData">,
+): PdfVectorDrawOp {
+  return {
+    pathData,
+    ...options,
+  };
+}
+
+export async function measureText(
+  text: string,
+  options: {
+    readonly fontSizePt: number;
+    readonly font?: FontSource | undefined;
+    readonly signal?: AbortSignal | undefined;
+  },
+): Promise<PdfTextMetrics> {
+  const fontBytes =
+    options.font !== undefined
+      ? options.font instanceof Uint8Array
+        ? options.font
+        : new Uint8Array(options.font)
+      : undefined;
+  return schedulePdfOp<PdfTextMetrics>(
+    "measureText",
+    {
+      fontBytes,
+      options: {
+        text,
+        fontSizePt: options.fontSizePt,
+      },
+    },
+    2,
+    options.signal,
+  );
+}
+
+export async function widthOfTextAtSize(
+  text: string,
+  fontSizePt: number,
+  font?: FontSource,
+): Promise<number> {
+  const metrics = await measureText(text, { fontSizePt, font });
+  return metrics.widthPt;
+}
+
+export async function heightAtSize(
+  fontSizePt: number,
+  font?: FontSource,
+): Promise<number> {
+  const metrics = await measureText("Mg", { fontSizePt, font });
+  return metrics.heightPt;
+}
+
+export async function sizeAtWidth(
+  text: string,
+  maxWidthPt: number,
+  font?: FontSource,
+): Promise<number> {
+  const refSize = 100;
+  const refWidth = await widthOfTextAtSize(text, refSize, font);
+  if (refWidth <= 0) {
+    return 12;
+  }
+  return (maxWidthPt / refWidth) * refSize;
+}
+
+export async function sizeAtHeight(
+  maxHeightPt: number,
+  font?: FontSource,
+): Promise<number> {
+  const refSize = 100;
+  const refHeight = await heightAtSize(refSize, font);
+  if (refHeight <= 0) {
+    return maxHeightPt;
+  }
+  return (maxHeightPt / refHeight) * refSize;
+}
+
+export async function getMetadata(
+  input: PdfInput,
+  options?: PdfOpenOptions,
+): Promise<PdfMetadata> {
+  const insp = await inspectPdf(input, options);
+  return insp.metadata;
+}
+
+export async function setMetadata(
+  input: PdfInput,
+  options: SetMetadataOptions,
+): Promise<Uint8Array> {
+  return withTempDoc(input, options, (doc) =>
+    schedulePdfOp<Uint8Array>(
+      "setMetadata",
+      {
+        handleId: Number(doc.id),
+        options: {
+          title: options.title,
+          author: options.author,
+          subject: options.subject,
+          keywords: options.keywords,
+          creator: options.creator,
+          producer: options.producer,
+          creationDate: options.creationDate,
+          modDate: options.modDate,
+          trapped: options.trapped,
+          language: options.language,
+          incremental: options.incremental,
+        },
+      },
+      2,
+      options.signal,
+    ),
+  );
+}
+
+export async function getPageBoxes(
+  input: PdfInput,
+  pageIndex: number,
+  options?: PdfOpenOptions,
+): Promise<PdfPageBoxes> {
+  return withTempDoc(input, options, (doc) =>
+    schedulePdfOp<PdfPageBoxes>(
+      "getPageBoxes",
+      {
+        handleId: Number(doc.id),
+        pageIndex,
+      },
+      2,
+      options?.signal,
+    ),
+  );
+}
+
+export async function createFormFields(
+  input: PdfInput,
+  options: CreateFormFieldsOptions,
+): Promise<Uint8Array> {
+  return withTempDoc(input, options, (doc) =>
+    withFontLoaderRetry(options.fonts, options.fontLoader, (fonts) =>
+      schedulePdfOp<Uint8Array>(
+        "createFormFields",
+        {
+          handleId: Number(doc.id),
+          options: {
+            fields: options.fields,
+            flatten: options.flatten,
+            subsetFonts: options.subsetFonts,
+            fonts,
+          },
+        },
+        2,
+        options.signal,
+      ),
+    ),
+  );
+}
+
+export async function setPdfEncryption(
+  input: PdfInput,
+  options: PdfEncryptionOptions,
+): Promise<Uint8Array> {
+  const seed = new Uint8Array(64);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(seed);
+  } else {
+    throw new PdfError(
+      "PDF1004_WASM_TRAP",
+      "runtime",
+      "crypto.getRandomValues is required for secure PDF encryption.",
+      false,
+    );
+  }
+  let randomSeedHex = "";
+  for (let i = 0; i < seed.length; i++) {
+    randomSeedHex += (seed[i] ?? 0).toString(16).padStart(2, "0");
+  }
+  return withTempDoc(input, options, (doc) =>
+    schedulePdfOp<Uint8Array>(
+      "setEncryption",
+      {
+        handleId: Number(doc.id),
+        options: {
+          algorithm: options.algorithm,
+          userPassword: options.userPassword,
+          ownerPassword: options.ownerPassword,
+          permissions: options.permissions,
+          randomSeedHex,
+        },
+      },
+      2,
+      options.signal,
+    ),
+  );
+}
+
+export async function removePdfEncryption(
+  input: PdfInput,
+  options?: PdfOpenOptions,
+): Promise<Uint8Array> {
+  return withTempDoc(input, options, (doc) =>
+    schedulePdfOp<Uint8Array>(
+      "removeEncryption",
+      {
+        handleId: Number(doc.id),
+      },
+      2,
+      options?.signal,
+    ),
+  );
+}
+
+export async function embedPdfPages(
+  targetInput: PdfInput,
+  options: EmbedPdfPagesOptions,
+): Promise<Uint8Array> {
+  return withTempDoc(targetInput, options, (targetDoc) =>
+    withTempDoc(
+      options.sourcePdf,
+      { password: options.sourcePassword, signal: options.signal },
+      (sourceDoc) =>
+        schedulePdfOp<Uint8Array>(
+          "embedPdfPages",
+          {
+            targetHandleId: Number(targetDoc.id),
+            sourceHandleId: Number(sourceDoc.id),
+            options: {
+              placements: options.placements,
+              incremental: options.incremental,
+            },
+          },
+          2,
+          options.signal,
+        ),
     ),
   );
 }

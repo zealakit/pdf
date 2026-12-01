@@ -6,7 +6,9 @@ use pdf_common::cycle_guard::ObjGraphGuard;
 use pdf_common::decompression_guard::BoundedWriter;
 use pdf_common::error::PdfWasmError;
 
-use crate::decrypt::{authenticate_security, decrypt_bytes, SecurityContext};
+use crate::decrypt::{
+    authenticate_security, authenticate_security_deferred, decrypt_bytes, SecurityContext,
+};
 use crate::ResolvedLimits;
 
 pub type PdfObjId = (u32, u16);
@@ -111,6 +113,9 @@ pub struct ParsedPageRef {
     pub obj_id: PdfObjId,
     pub media_box: PdfBox,
     pub crop_box: PdfBox,
+    pub bleed_box: Option<PdfBox>,
+    pub trim_box: Option<PdfBox>,
+    pub art_box: Option<PdfBox>,
     pub rotation: u16,
     pub contents: Vec<(PdfObjId, PdfDict, Vec<u8>)>,
     pub image_xobject_names: BTreeSet<String>,
@@ -1004,6 +1009,15 @@ pub fn parse_pdf_document(
     password: Option<&str>,
     limits: &ResolvedLimits,
 ) -> Result<(PdfDocumentModel, SecurityContext), PdfWasmError> {
+    parse_pdf_document_with_opts(bytes, password, false, limits)
+}
+
+pub fn parse_pdf_document_with_opts(
+    bytes: &[u8],
+    password: Option<&str>,
+    allow_encrypted_inspect: bool,
+    limits: &ResolvedLimits,
+) -> Result<(PdfDocumentModel, SecurityContext), PdfWasmError> {
     if bytes.len() < 8 {
         return Err(PdfWasmError::empty_or_truncated(bytes.len()));
     }
@@ -1062,12 +1076,22 @@ pub fn parse_pdf_document(
             .and_then(|a| a.first())
             .and_then(PdfObject::as_bytes)
             .unwrap_or(&[]);
-        authenticate_security(&enc_dict, id0, password, &version)?
+        match authenticate_security(&enc_dict, id0, password, &version) {
+            Ok(sec) => sec,
+            Err(err)
+                if allow_encrypted_inspect
+                    && password.is_none()
+                    && err.code == "PDF2001_PASSWORD_REQUIRED" =>
+            {
+                authenticate_security_deferred(&enc_dict)
+            }
+            Err(err) => return Err(err),
+        }
     } else {
         SecurityContext::default()
     };
 
-    if security.is_encrypted {
+    if security.is_encrypted && security.is_authenticated() {
         let obj_ids: Vec<PdfObjId> = objects.keys().copied().collect();
         for id in obj_ids {
             if Some(id) == encrypt_obj_id {
@@ -1214,6 +1238,9 @@ fn walk_pages(
         .unwrap_or(inherited_media);
     let crop_box = parse_box(dict.get("CropBox").and_then(|o| model.resolve(o).as_array()))
         .or(inherited_crop);
+    let bleed_box = parse_box(dict.get("BleedBox").and_then(|o| model.resolve(o).as_array()));
+    let trim_box = parse_box(dict.get("TrimBox").and_then(|o| model.resolve(o).as_array()));
+    let art_box = parse_box(dict.get("ArtBox").and_then(|o| model.resolve(o).as_array()));
     let rotation = dict
         .get("Rotate")
         .and_then(|o| model.resolve(o).as_i64())
@@ -1282,6 +1309,9 @@ fn walk_pages(
             obj_id: node_id,
             media_box,
             crop_box: crop_box.unwrap_or(media_box),
+            bleed_box,
+            trim_box,
+            art_box,
             rotation,
             contents,
             image_xobject_names,

@@ -362,6 +362,17 @@ fn collect_page_raw_spans(
     Ok(spans)
 }
 
+fn mat_mul_f64(a: [f64; 6], b: [f64; 6]) -> [f64; 6] {
+    [
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4],
+        a[4] * b[1] + a[5] * b[3] + b[5],
+    ]
+}
+
 fn parse_text_operators(
     stream: &[u8],
     font_maps: &BTreeMap<String, FontMap>,
@@ -374,10 +385,10 @@ fn parse_text_operators(
     }
     let mut lex = Lexer::new(stream, 0);
     let mut operands: Vec<PdfObject> = Vec::new();
-    let mut tx = 0.0f64;
-    let mut ty = 0.0f64;
-    let mut line_x = 0.0f64;
-    let mut line_y = 0.0f64;
+    let mut ctm = [1.0f64, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut ctm_stack: Vec<[f64; 6]> = Vec::new();
+    let mut tm = [1.0f64, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut tlm = [1.0f64, 0.0, 0.0, 1.0, 0.0, 0.0];
     let mut leading = 12.0f64;
     let mut font_size = 12.0f64;
     let mut current_font = String::new();
@@ -385,11 +396,37 @@ fn parse_text_operators(
     while let Some(obj) = lex.parse_object(0) {
         if let PdfObject::Name(ref op) = obj {
             match op.as_str() {
+                "q" => {
+                    ctm_stack.push(ctm);
+                    operands.clear();
+                    continue;
+                }
+                "Q" => {
+                    if let Some(prev) = ctm_stack.pop() {
+                        ctm = prev;
+                    }
+                    operands.clear();
+                    continue;
+                }
+                "cm" => {
+                    if operands.len() >= 6 {
+                        let base = operands.len() - 6;
+                        let m = [
+                            operands[base].as_f64().unwrap_or(1.0),
+                            operands[base + 1].as_f64().unwrap_or(0.0),
+                            operands[base + 2].as_f64().unwrap_or(0.0),
+                            operands[base + 3].as_f64().unwrap_or(1.0),
+                            operands[base + 4].as_f64().unwrap_or(0.0),
+                            operands[base + 5].as_f64().unwrap_or(0.0),
+                        ];
+                        ctm = mat_mul_f64(m, ctm);
+                    }
+                    operands.clear();
+                    continue;
+                }
                 "BT" => {
-                    tx = 0.0;
-                    ty = 0.0;
-                    line_x = 0.0;
-                    line_y = 0.0;
+                    tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                    tlm = tm;
                     operands.clear();
                     continue;
                 }
@@ -403,7 +440,7 @@ fn parse_text_operators(
                             current_font = fname.to_string();
                         }
                         if let Some(sz) = operands[operands.len() - 1].as_f64() {
-                            font_size = sz.abs().max(1.0);
+                            font_size = sz.abs().max(0.01);
                         }
                     }
                     operands.clear();
@@ -423,52 +460,56 @@ fn parse_text_operators(
                         if op == "TD" {
                             leading = -dy;
                         }
-                        line_x += dx;
-                        line_y += dy;
-                        tx = line_x;
-                        ty = line_y;
+                        tlm = mat_mul_f64([1.0, 0.0, 0.0, 1.0, dx, dy], tlm);
+                        tm = tlm;
                     }
                     operands.clear();
                     continue;
                 }
                 "Tm" => {
                     if operands.len() >= 6 {
-                        let e = operands[operands.len() - 2].as_f64().unwrap_or(0.0);
-                        let f = operands[operands.len() - 1].as_f64().unwrap_or(0.0);
-                        line_x = e;
-                        line_y = f;
-                        tx = e;
-                        ty = f;
+                        let base = operands.len() - 6;
+                        tm = [
+                            operands[base].as_f64().unwrap_or(1.0),
+                            operands[base + 1].as_f64().unwrap_or(0.0),
+                            operands[base + 2].as_f64().unwrap_or(0.0),
+                            operands[base + 3].as_f64().unwrap_or(1.0),
+                            operands[base + 4].as_f64().unwrap_or(0.0),
+                            operands[base + 5].as_f64().unwrap_or(0.0),
+                        ];
+                        tlm = tm;
                     }
                     operands.clear();
                     continue;
                 }
                 "T*" => {
-                    line_y -= leading;
-                    tx = line_x;
-                    ty = line_y;
+                    tlm = mat_mul_f64([1.0, 0.0, 0.0, 1.0, 0.0, -leading], tlm);
+                    tm = tlm;
                     operands.clear();
                     continue;
                 }
                 "Tj" | "'" | "\"" => {
                     if op == "'" || op == "\"" {
-                        line_y -= leading;
-                        tx = line_x;
-                        ty = line_y;
+                        tlm = mat_mul_f64([1.0, 0.0, 0.0, 1.0, 0.0, -leading], tlm);
+                        tm = tlm;
                     }
                     if let Some(PdfObject::Str(bytes)) = operands.last() {
                         let text = decode_with_font(bytes, font_maps.get(&current_font));
                         if !text.is_empty() {
-                            let w = (text.chars().count() as f64) * font_size * 0.5;
+                            let eff = mat_mul_f64(tm, ctm);
+                            let scale_y = eff[2].hypot(eff[3]).max(eff[0].hypot(eff[1])).max(0.01);
+                            let eff_fs = (font_size * scale_y).max(1.0);
+                            let w = (text.chars().count() as f64) * eff_fs * 0.5;
                             out.push(RawSpan {
                                 text,
-                                x: tx,
-                                y: ty,
+                                x: eff[4],
+                                y: eff[5],
                                 w,
-                                h: font_size,
-                                font_size,
+                                h: eff_fs,
+                                font_size: eff_fs,
                             });
-                            tx += w;
+                            let adv_local = (w / scale_y.max(0.01)).max(0.0);
+                            tm = mat_mul_f64([1.0, 0.0, 0.0, 1.0, adv_local, 0.0], tm);
                         }
                     }
                     operands.clear();
@@ -492,16 +533,20 @@ fn parse_text_operators(
                             }
                         }
                         if !combined.is_empty() {
-                            let w = (combined.chars().count() as f64) * font_size * 0.5;
+                            let eff = mat_mul_f64(tm, ctm);
+                            let scale_y = eff[2].hypot(eff[3]).max(eff[0].hypot(eff[1])).max(0.01);
+                            let eff_fs = (font_size * scale_y).max(1.0);
+                            let w = (combined.chars().count() as f64) * eff_fs * 0.5;
                             out.push(RawSpan {
                                 text: combined,
-                                x: tx,
-                                y: ty,
+                                x: eff[4],
+                                y: eff[5],
                                 w,
-                                h: font_size,
-                                font_size,
+                                h: eff_fs,
+                                font_size: eff_fs,
                             });
-                            tx += w;
+                            let adv_local = (w / scale_y.max(0.01)).max(0.0);
+                            tm = mat_mul_f64([1.0, 0.0, 0.0, 1.0, adv_local, 0.0], tm);
                         }
                     }
                     operands.clear();
@@ -521,8 +566,7 @@ fn parse_text_operators(
                     operands.clear();
                     continue;
                 }
-                "q" | "Q" | "cm" | "rg" | "RG" | "g" | "G" | "re" | "m" | "l" | "S" | "f"
-                | "W" | "n" | "gs" => {
+                "rg" | "RG" | "g" | "G" | "re" | "m" | "l" | "S" | "f" | "W" | "n" | "gs" => {
                     operands.clear();
                     continue;
                 }

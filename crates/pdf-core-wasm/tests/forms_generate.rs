@@ -201,6 +201,7 @@ fn generates_multipage_table_report_with_repeating_header_and_page_numbers() {
             },
         ],
         fonts: None,
+        ..Default::default()
     })
     .expect("generate");
 

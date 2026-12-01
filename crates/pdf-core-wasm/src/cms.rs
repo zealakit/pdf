@@ -655,6 +655,8 @@ pub struct ExtractedSignatureForVerify {
     pub covers_whole_document: bool,
     pub modified_after_signing: bool,
     pub has_timestamp_token: bool,
+    pub has_validation_data: bool,
+    pub has_document_timestamp: bool,
     pub signed_at_iso: Option<String>,
     pub hash_algorithm: String,
     pub signature_algorithm: String,
@@ -669,6 +671,50 @@ pub fn extract_signatures_for_verify(
 ) -> Vec<ExtractedSignatureForVerify> {
     let mut out = Vec::new();
     let total_len = ctx.raw_bytes.len();
+    let has_dss = ctx
+        .document
+        .trailer
+        .get("Root")
+        .and_then(|o| ctx.document.resolve_dict(o))
+        .and_then(|r| r.get("DSS"))
+        .is_some();
+    let has_doc_ts = ctx.document.objects.values().any(|o| {
+        if let PdfObject::Dict(d) = o {
+            let is_dts = d.get("Type").and_then(PdfObject::as_name) == Some("DocTimeStamp")
+                || d.get("SubFilter").and_then(PdfObject::as_name) == Some("ETSI.RFC3161");
+            if !is_dts {
+                return false;
+            }
+            let has_nonempty_contents = d
+                .get("Contents")
+                .and_then(PdfObject::as_bytes)
+                .is_some_and(|b| b.iter().any(|&x| x != 0));
+            let valid_br = d
+                .get("ByteRange")
+                .and_then(PdfObject::as_array)
+                .is_some_and(|a| {
+                    if a.len() != 4 {
+                        return false;
+                    }
+                    let vals: Option<Vec<usize>> = a
+                        .iter()
+                        .map(|x| x.as_i64().and_then(|v| usize::try_from(v).ok()))
+                        .collect();
+                    if let Some(v) = vals {
+                        v[0] == 0
+                            && v[1] > 0
+                            && v[2] > v[1]
+                            && v[2].saturating_add(v[3]) <= total_len
+                            && v[2].saturating_add(v[3]) + 64 >= total_len
+                    } else {
+                        false
+                    }
+                });
+            has_nonempty_contents && valid_br
+        } else {
+            false
+        }
+    });
 
     // Map Sig object ID -> field name from widgets
     let mut field_names: BTreeMap<PdfObjId, String> = BTreeMap::new();
@@ -838,6 +884,8 @@ pub fn extract_signatures_for_verify(
             covers_whole_document: covers_whole,
             modified_after_signing: modified_after,
             has_timestamp_token: has_timestamp,
+            has_validation_data: has_dss,
+            has_document_timestamp: has_doc_ts,
             signed_at_iso: None,
             hash_algorithm: hash_alg,
             signature_algorithm: sig_alg,
@@ -848,4 +896,404 @@ pub fn extract_signatures_for_verify(
         });
     }
     out
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppendDssOpts {
+    pub certificates_der_hex: Vec<String>,
+    pub ocsp_responses_der_hex: Vec<String>,
+    pub crls_der_hex: Vec<String>,
+    pub update_vri: Option<bool>,
+}
+
+pub fn append_dss_incremental(
+    ctx: &PdfDocContext,
+    opts: &AppendDssOpts,
+) -> Result<Vec<u8>, PdfWasmError> {
+    if ctx.document.repaired {
+        return Err(PdfWasmError::new(
+            "PDF4006_INCREMENTAL_SAVE_UNSUPPORTED",
+            pdf_common::error::PdfDomain::Manipulate,
+            true,
+            "Incremental DSS update is unsupported on repaired xref tables.",
+            serde_json::json!({ "reason": "repaired-xref" }),
+        ));
+    }
+    let mut max_id = ctx
+        .document
+        .objects
+        .keys()
+        .map(|(o, _)| *o)
+        .max()
+        .unwrap_or(1)
+        + 1;
+    let mut modified: BTreeMap<PdfObjId, PdfObject> = BTreeMap::new();
+
+    let mut make_streams = |hexes: &[String]| -> Result<Vec<PdfObject>, PdfWasmError> {
+        let mut refs = Vec::new();
+        for h in hexes {
+            let bytes = hex_decode(h)?;
+            let id = (max_id, 0);
+            max_id += 1;
+            modified.insert(
+                id,
+                PdfObject::Stream {
+                    dict: BTreeMap::new(),
+                    data: bytes,
+                },
+            );
+            refs.push(PdfObject::Ref(id.0, id.1));
+        }
+        Ok(refs)
+    };
+
+    let cert_refs = make_streams(&opts.certificates_der_hex)?;
+    let ocsp_refs = make_streams(&opts.ocsp_responses_der_hex)?;
+    let crl_refs = make_streams(&opts.crls_der_hex)?;
+
+    let existing_dss = ctx
+        .document
+        .trailer
+        .get("Root")
+        .and_then(|o| ctx.document.resolve_dict(o))
+        .and_then(|r| r.get("DSS"))
+        .and_then(|o| ctx.document.resolve_dict(o));
+
+    let mut dss_dict = existing_dss.cloned().unwrap_or_default();
+    dss_dict.insert("Type".to_string(), PdfObject::Name("DSS".to_string()));
+    let merge_arr = |dict: &mut BTreeMap<String, PdfObject>, key: &str, add: &[PdfObject]| {
+        if add.is_empty() {
+            return;
+        }
+        let mut arr = dict
+            .get(key)
+            .and_then(|o| ctx.document.resolve(o).as_array())
+            .map(|a| a.to_vec())
+            .unwrap_or_default();
+        arr.extend(add.iter().cloned());
+        dict.insert(key.to_string(), PdfObject::Array(arr));
+    };
+    merge_arr(&mut dss_dict, "Certs", &cert_refs);
+    merge_arr(&mut dss_dict, "OCSPs", &ocsp_refs);
+    merge_arr(&mut dss_dict, "CRLs", &crl_refs);
+
+    if opts.update_vri.unwrap_or(true) {
+        let mut vri_dict = dss_dict
+            .get("VRI")
+            .and_then(|o| ctx.document.resolve_dict(o))
+            .cloned()
+            .unwrap_or_default();
+        for obj in ctx.document.objects.values() {
+            if let PdfObject::Dict(d) = obj {
+                let is_sig = matches!(
+                    d.get("Type").and_then(PdfObject::as_name),
+                    Some("Sig" | "DocTimeStamp")
+                ) || d.contains_key("SubFilter");
+                if !is_sig {
+                    continue;
+                }
+                if let Some(PdfObject::Str(contents)) = d.get("Contents") {
+                    let h = sha1_upper_hex(contents);
+                    let mut entry = vri_dict
+                        .get(&h)
+                        .and_then(PdfObject::as_dict)
+                        .cloned()
+                        .unwrap_or_default();
+                    merge_arr(&mut entry, "Cert", &cert_refs);
+                    merge_arr(&mut entry, "OCSP", &ocsp_refs);
+                    merge_arr(&mut entry, "CRL", &crl_refs);
+                    vri_dict.insert(h, PdfObject::Dict(entry));
+                }
+            }
+        }
+        if !vri_dict.is_empty() {
+            dss_dict.insert("VRI".to_string(), PdfObject::Dict(vri_dict));
+        }
+    }
+
+    let dss_id = (max_id, 0);
+    max_id += 1;
+    modified.insert(dss_id, PdfObject::Dict(dss_dict));
+
+    let cat_id = ctx
+        .document
+        .trailer
+        .get("Root")
+        .and_then(PdfObject::as_ref)
+        .ok_or_else(PdfWasmError::corrupt_xref)?;
+    if let Some(PdfObject::Dict(cat_dict)) = ctx.document.objects.get(&cat_id) {
+        let mut c2 = cat_dict.clone();
+        c2.insert("DSS".to_string(), PdfObject::Ref(dss_id.0, dss_id.1));
+        modified.insert(cat_id, PdfObject::Dict(c2));
+    }
+
+    Ok(write_incremental_update(
+        &ctx.raw_bytes,
+        ctx.document.startxref_offset.unwrap_or(0),
+        ctx.document.xref_format,
+        &modified,
+        &ctx.document.trailer,
+        max_id,
+    ))
+}
+
+fn sha1_upper_hex(data: &[u8]) -> String {
+    // Standard RFC 3174 SHA-1 for ISO 32000-2 / PAdES /DSS/VRI dictionary keys
+    let mut h: [u32; 5] = [
+        0x6745_2301,
+        0xEFCD_AB89,
+        0x98BA_DCFE,
+        0x1032_5476,
+        0xC3D2_E1F0,
+    ];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0x00);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in msg.as_chunks::<64>().0 {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC_u32),
+                _ => (b ^ c ^ d, 0xCA62_C1D6u32),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = String::with_capacity(40);
+    for word in h {
+        out.push_str(&format!("{word:08X}"));
+    }
+    out
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrepareDocTimestampOpts {
+    pub hash_algorithm: Option<String>,
+    pub placeholder_bytes: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparedDocTimestampMeta {
+    pub byte_range: [usize; 4],
+    pub digest_hex: String,
+    pub placeholder_bytes: usize,
+}
+
+pub fn prepare_doc_timestamp_incremental(
+    ctx: &PdfDocContext,
+    opts: &PrepareDocTimestampOpts,
+) -> Result<(Vec<u8>, PreparedDocTimestampMeta), PdfWasmError> {
+    if ctx.document.repaired {
+        return Err(PdfWasmError::new(
+            "PDF4006_INCREMENTAL_SAVE_UNSUPPORTED",
+            pdf_common::error::PdfDomain::Manipulate,
+            true,
+            "Incremental DocTimeStamp is unsupported on repaired xref tables.",
+            serde_json::json!({ "reason": "repaired-xref" }),
+        ));
+    }
+    let hash_alg = opts.hash_algorithm.as_deref().unwrap_or("SHA-256");
+    let placeholder_bytes = opts.placeholder_bytes.unwrap_or(16_384).max(4_096);
+    let mut max_id = ctx
+        .document
+        .objects
+        .keys()
+        .map(|(o, _)| *o)
+        .max()
+        .unwrap_or(1)
+        + 1;
+    let mut modified: BTreeMap<PdfObjId, PdfObject> = BTreeMap::new();
+
+    let sig_id = (max_id, 0);
+    max_id += 1;
+    let mut sig_dict = BTreeMap::new();
+    sig_dict.insert(
+        "Type".to_string(),
+        PdfObject::Name("DocTimeStamp".to_string()),
+    );
+    sig_dict.insert(
+        "Filter".to_string(),
+        PdfObject::Name("Adobe.PPKLite".to_string()),
+    );
+    sig_dict.insert(
+        "SubFilter".to_string(),
+        PdfObject::Name("ETSI.RFC3161".to_string()),
+    );
+    sig_dict.insert(
+        "ByteRange".to_string(),
+        PdfObject::Array(vec![
+            PdfObject::Int(1_000_000_000),
+            PdfObject::Int(1_000_000_000),
+            PdfObject::Int(1_000_000_000),
+            PdfObject::Int(1_000_000_000),
+        ]),
+    );
+    sig_dict.insert(
+        "Contents".to_string(),
+        PdfObject::Str(vec![0u8; placeholder_bytes]),
+    );
+    modified.insert(sig_id, PdfObject::Dict(sig_dict));
+
+    let widget_id = (max_id, 0);
+    max_id += 1;
+    let mut widget_dict = BTreeMap::new();
+    widget_dict.insert("Type".to_string(), PdfObject::Name("Annot".to_string()));
+    widget_dict.insert("Subtype".to_string(), PdfObject::Name("Widget".to_string()));
+    widget_dict.insert("FT".to_string(), PdfObject::Name("Sig".to_string()));
+    widget_dict.insert("T".to_string(), PdfObject::Str(b"DocTimeStamp".to_vec()));
+    widget_dict.insert("V".to_string(), PdfObject::Ref(sig_id.0, sig_id.1));
+    widget_dict.insert(
+        "Rect".to_string(),
+        PdfObject::Array(vec![
+            PdfObject::Int(0),
+            PdfObject::Int(0),
+            PdfObject::Int(0),
+            PdfObject::Int(0),
+        ]),
+    );
+    widget_dict.insert("F".to_string(), PdfObject::Int(132));
+    modified.insert(widget_id, PdfObject::Dict(widget_dict));
+
+    if let Some(cat_id) = ctx.document.trailer.get("Root").and_then(PdfObject::as_ref) {
+        if let Some(PdfObject::Dict(cat_dict)) = ctx.document.objects.get(&cat_id) {
+            let mut c2 = cat_dict.clone();
+            let mut acro = c2
+                .get("AcroForm")
+                .and_then(|o| ctx.document.resolve_dict(o))
+                .cloned()
+                .unwrap_or_default();
+            let mut fields = acro
+                .get("Fields")
+                .and_then(PdfObject::as_array)
+                .map(|a| a.to_vec())
+                .unwrap_or_default();
+            fields.push(PdfObject::Ref(widget_id.0, widget_id.1));
+            acro.insert("Fields".to_string(), PdfObject::Array(fields));
+            acro.insert("SigFlags".to_string(), PdfObject::Int(3));
+            c2.insert("AcroForm".to_string(), PdfObject::Dict(acro));
+            modified.insert(cat_id, PdfObject::Dict(c2));
+        }
+    }
+
+    let mut pdf_bytes = write_incremental_update(
+        &ctx.raw_bytes,
+        ctx.document.startxref_offset.unwrap_or(0),
+        ctx.document.xref_format,
+        &modified,
+        &ctx.document.trailer,
+        max_id,
+    );
+
+    let tail_start = ctx.raw_bytes.len();
+    let needle_contents = b"/Contents <";
+    let rel_c = pdf_bytes[tail_start..]
+        .windows(needle_contents.len())
+        .rposition(|w| w == needle_contents)
+        .ok_or_else(|| {
+            PdfWasmError::signature_invalid("timestamp", "Missing /Contents placeholder")
+        })?;
+    let hex_start = tail_start + rel_c + needle_contents.len() - 1;
+    let hex_end = hex_start + 1 + placeholder_bytes * 2 + 1;
+    let br_needle = b"/ByteRange [1000000000 1000000000 1000000000 1000000000]";
+    let rel_br = pdf_bytes[tail_start..]
+        .windows(br_needle.len())
+        .rposition(|w| w == br_needle)
+        .ok_or_else(|| {
+            PdfWasmError::signature_invalid("timestamp", "Missing /ByteRange placeholder")
+        })?;
+    let br_start = tail_start + rel_br;
+
+    let br0 = 0usize;
+    let br1 = hex_start;
+    let br2 = hex_end;
+    let br3 = pdf_bytes.len() - hex_end;
+    let br_formatted = format!("/ByteRange [{br0} {br1} {br2} {br3}]");
+    let padded = format!("{br_formatted:<width$}", width = br_needle.len());
+    pdf_bytes[br_start..br_start + br_needle.len()].copy_from_slice(padded.as_bytes());
+
+    let digest = hash_bytes(hash_alg, &pdf_bytes[br0..br1], &pdf_bytes[br2..]);
+    Ok((
+        pdf_bytes,
+        PreparedDocTimestampMeta {
+            byte_range: [br0, br1, br2, br3],
+            digest_hex: hex_encode(&digest),
+            placeholder_bytes,
+        },
+    ))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinalizeDocTimestampOpts {
+    pub byte_range: [usize; 4],
+    pub placeholder_bytes: usize,
+    pub timestamp_token_der_hex: String,
+}
+
+pub fn finalize_doc_timestamp(
+    mut pdf_bytes: Vec<u8>,
+    opts: &FinalizeDocTimestampOpts,
+) -> Result<Vec<u8>, PdfWasmError> {
+    let token = hex_decode(&opts.timestamp_token_der_hex)?;
+    if token.len() > opts.placeholder_bytes {
+        return Err(PdfWasmError::signature_size_exceeded(
+            token.len(),
+            opts.placeholder_bytes,
+        ));
+    }
+    let hex_start = opts.byte_range[1];
+    let hex_end = opts.byte_range[2];
+    if hex_end <= hex_start + 2 || hex_end > pdf_bytes.len() {
+        return Err(PdfWasmError::signature_invalid(
+            "timestamp",
+            "Invalid byteRange",
+        ));
+    }
+    let hex_str = hex_encode(&token);
+    let target_slice = &mut pdf_bytes[hex_start + 1..hex_end - 1];
+    if hex_str.len() > target_slice.len() {
+        return Err(PdfWasmError::signature_size_exceeded(
+            token.len(),
+            target_slice.len() / 2,
+        ));
+    }
+    target_slice[..hex_str.len()].copy_from_slice(hex_str.as_bytes());
+    Ok(pdf_bytes)
 }

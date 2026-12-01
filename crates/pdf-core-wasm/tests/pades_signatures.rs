@@ -74,6 +74,7 @@ fn make_sample_pdf() -> Vec<u8> {
             pagination: None,
         }],
         fonts: None,
+        ..Default::default()
     })
     .expect("generate sample pdf")
 }

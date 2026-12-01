@@ -46,6 +46,23 @@ pub fn with_handle<R>(
     })
 }
 
+pub fn with_handle_mut<R>(
+    handle_id: u32,
+    f: impl FnOnce(&mut PdfDocContext) -> Result<R, PdfWasmError>,
+) -> Result<R, PdfWasmError> {
+    if handle_id == 0 {
+        return Err(disposed_err(handle_id));
+    }
+    HANDLE_TABLE.with(|cell| {
+        let mut table = cell.borrow_mut();
+        let idx = (handle_id - 1) as usize;
+        match table.get_mut(idx).and_then(|s| s.as_mut()) {
+            Some(ctx) => f(ctx),
+            None => Err(disposed_err(handle_id)),
+        }
+    })
+}
+
 pub fn with_two_handles<R>(
     first_id: u32,
     second_id: u32,

@@ -138,6 +138,63 @@ type WasmExports = {
     optsPtr: number,
     optsLen: number,
   ) => number;
+  readonly pdf_authenticate: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_reload: (
+    handleId: number,
+    ptr: number,
+    len: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_get_page_boxes: (handleId: number, pageIndex: number) => number;
+  readonly pdf_set_metadata: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_create_form_fields: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_set_encryption: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_remove_encryption: (handleId: number) => number;
+  readonly pdf_embed_pdf_pages: (
+    targetHandleId: number,
+    sourceHandleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_measure_text: (
+    fontPtr: number,
+    fontLen: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_append_dss: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_doc_timestamp_prepare: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_doc_timestamp_finalize: (
+    pdfPtr: number,
+    pdfLen: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
 };
 
 let coreExports: WasmExports | null = null;
@@ -395,7 +452,11 @@ export async function callCoreHandleOptsBytes(
     | "pdf_delete_pages"
     | "pdf_fill_form"
     | "pdf_apply_edits"
-    | "pdf_embed_ocr",
+    | "pdf_embed_ocr"
+    | "pdf_set_metadata"
+    | "pdf_create_form_fields"
+    | "pdf_set_encryption"
+    | "pdf_append_dss",
   handleId: number,
   opts: unknown,
 ): Promise<Uint8Array> {
@@ -482,6 +543,7 @@ export async function callCoreHandleOptsBytesAndMeta<T>(
   fnName:
     | "pdf_optimize_pdf"
     | "pdf_sign_prepare"
+    | "pdf_doc_timestamp_prepare"
     | "pdf_convert_pdf_a"
     | "pdf_export_html"
     | "pdf_export_markdown",
@@ -511,6 +573,105 @@ export async function callCoreSignFinalize(
   withAlloc(exp, pdfBytes, (pPtr, pLen) => {
     withAlloc(exp, optsBytes, (oPtr, oLen) => {
       exp.pdf_sign_finalize(pPtr, pLen, oPtr, oLen);
+      res = readResult(exp);
+    });
+  });
+  return res?.out ?? new Uint8Array(0);
+}
+
+export async function callCoreAuthenticate<T>(
+  handleId: number,
+  password?: string,
+): Promise<T> {
+  const exp = await ensureCoreWasm();
+  const optsBytes = textEncoder.encode(JSON.stringify({ password }));
+  let metaText = "{}";
+  withAlloc(exp, optsBytes, (oPtr, oLen) => {
+    exp.pdf_authenticate(handleId, oPtr, oLen);
+    metaText = readResult(exp).metaText;
+  });
+  return JSON.parse(metaText) as T;
+}
+
+export async function callCoreReload(
+  handleId: number,
+  bytes: Uint8Array,
+  optionsJson: unknown,
+): Promise<{ readonly handleId: number; readonly pageCount: number }> {
+  const exp = await ensureCoreWasm();
+  const optsBytes = textEncoder.encode(JSON.stringify(optionsJson));
+  let metaText = "{}";
+  withAlloc(exp, bytes, (bPtr, bLen) => {
+    withAlloc(exp, optsBytes, (oPtr, oLen) => {
+      exp.pdf_reload(handleId, bPtr, bLen, oPtr, oLen);
+      metaText = readResult(exp).metaText;
+    });
+  });
+  return JSON.parse(metaText) as {
+    readonly handleId: number;
+    readonly pageCount: number;
+  };
+}
+
+export async function callCoreGetPageBoxes<T>(
+  handleId: number,
+  pageIndex: number,
+): Promise<T> {
+  const exp = await ensureCoreWasm();
+  exp.pdf_get_page_boxes(handleId, pageIndex);
+  return JSON.parse(readResult(exp).metaText) as T;
+}
+
+export async function callCoreRemoveEncryption(
+  handleId: number,
+): Promise<Uint8Array> {
+  const exp = await ensureCoreWasm();
+  exp.pdf_remove_encryption(handleId);
+  return readResult(exp).out;
+}
+
+export async function callCoreEmbedPdfPages(
+  targetHandleId: number,
+  sourceHandleId: number,
+  opts: unknown,
+): Promise<Uint8Array> {
+  const exp = await ensureCoreWasm();
+  const optsBytes = textEncoder.encode(JSON.stringify(opts));
+  let out: Uint8Array = new Uint8Array(0);
+  withAlloc(exp, optsBytes, (oPtr, oLen) => {
+    exp.pdf_embed_pdf_pages(targetHandleId, sourceHandleId, oPtr, oLen);
+    out = readResult(exp).out;
+  });
+  return out;
+}
+
+export async function callCoreMeasureText<T>(
+  opts: unknown,
+  fontBytes?: Uint8Array,
+): Promise<T> {
+  const exp = await ensureCoreWasm();
+  const optsBytes = textEncoder.encode(JSON.stringify(opts));
+  const rawFont = fontBytes ?? new Uint8Array(0);
+  let metaText = "{}";
+  withAlloc(exp, rawFont, (fPtr, fLen) => {
+    withAlloc(exp, optsBytes, (oPtr, oLen) => {
+      exp.pdf_measure_text(fPtr, fLen, oPtr, oLen);
+      metaText = readResult(exp).metaText;
+    });
+  });
+  return JSON.parse(metaText) as T;
+}
+
+export async function callCoreDocTimestampFinalize(
+  pdfBytes: Uint8Array,
+  opts: unknown,
+): Promise<Uint8Array> {
+  const exp = await ensureCoreWasm();
+  const optsBytes = textEncoder.encode(JSON.stringify(opts));
+  let res: { readonly out: Uint8Array } | undefined;
+  withAlloc(exp, pdfBytes, (pPtr, pLen) => {
+    withAlloc(exp, optsBytes, (oPtr, oLen) => {
+      exp.pdf_doc_timestamp_finalize(pPtr, pLen, oPtr, oLen);
       res = readResult(exp);
     });
   });

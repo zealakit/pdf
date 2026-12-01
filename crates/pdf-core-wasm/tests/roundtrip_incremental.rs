@@ -108,6 +108,7 @@ fn roundtrip_existing_annotations_upsert_and_delete() {
             pagination: None,
         }],
         fonts: None,
+        ..Default::default()
     })
     .expect("generate pdf");
 
@@ -252,6 +253,7 @@ fn redaction_rewrite_scrubs_text_and_get_page_images_empty() {
             pagination: None,
         }],
         fonts: None,
+        ..Default::default()
     })
     .expect("generate pdf");
 

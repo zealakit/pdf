@@ -241,48 +241,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pdf-common"
-version = "1.0.0-beta.1"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pdf-core-wasm"
-version = "1.0.0-beta.1"
-dependencies = [
- "aes",
- "cbc",
- "flate2",
- "jpeg-encoder",
- "md-5",
- "pdf-common",
- "serde",
- "serde_json",
- "sha2",
- "ttf-parser",
- "unicode-normalization",
- "zune-jpeg",
-]
-
-[[package]]
-name = "pdf-render-wasm"
-version = "1.0.0-beta.1"
-dependencies = [
- "image-webp",
- "jpeg-encoder",
- "pdf-common",
- "pdf-core-wasm",
- "png",
- "serde",
- "serde_json",
- "tiny-skia",
- "ttf-parser",
- "zune-jpeg",
-]
-
-[[package]]
 name = "png"
 version = "0.17.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -459,6 +417,48 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "zealakit-pdf-common"
+version = "1.0.0-beta.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "zealakit-pdf-core"
+version = "1.0.0-beta.1"
+dependencies = [
+ "aes",
+ "cbc",
+ "flate2",
+ "jpeg-encoder",
+ "md-5",
+ "serde",
+ "serde_json",
+ "sha2",
+ "ttf-parser",
+ "unicode-normalization",
+ "zealakit-pdf-common",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "zealakit-pdf-render"
+version = "1.0.0-beta.1"
+dependencies = [
+ "image-webp",
+ "jpeg-encoder",
+ "png",
+ "serde",
+ "serde_json",
+ "tiny-skia",
+ "ttf-parser",
+ "zealakit-pdf-common",
+ "zealakit-pdf-core",
+ "zune-jpeg",
+]
 
 [[package]]
 name = "zlib-rs"

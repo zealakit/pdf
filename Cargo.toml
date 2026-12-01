@@ -10,6 +10,9 @@ members = [
 version = "1.0.0-beta.1"
 edition = "2021"
 license = "MIT"
+authors = ["nqhed - Huy Ed. Nguyen"]
+repository = "https://github.com/zealakit/pdf"
+homepage = "https://github.com/zealakit/pdf"
 rust-version = "1.82"
 
 [workspace.dependencies]

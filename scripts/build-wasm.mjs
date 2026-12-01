@@ -5,30 +5,47 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const CRATES = ["pdf-core-wasm", "pdf-render-wasm"];
+const CRATES = [
+  {
+    pkg: "zealakit-pdf-core",
+    dir: "pdf-core-wasm",
+    wasm: "pdf_core_wasm.wasm",
+  },
+  {
+    pkg: "zealakit-pdf-render",
+    dir: "pdf-render-wasm",
+    wasm: "pdf_render_wasm.wasm",
+  },
+];
 
 const hasWasmOpt =
   spawnSync("wasm-opt", ["--version"], { stdio: "ignore" }).status === 0;
 let built = 0;
 for (const crate of CRATES) {
-  if (!existsSync(path.join(root, "crates", crate, "Cargo.toml"))) continue;
+  if (!existsSync(path.join(root, "crates", crate.dir, "Cargo.toml"))) continue;
   const res = spawnSync(
     "cargo",
-    ["build", "--release", "--target", "wasm32-unknown-unknown", "-p", crate],
+    [
+      "build",
+      "--release",
+      "--target",
+      "wasm32-unknown-unknown",
+      "-p",
+      crate.pkg,
+    ],
     { cwd: root, stdio: "inherit" },
   );
   if (res.status !== 0) process.exit(res.status ?? 1);
-  const wasmFile = `${crate.replaceAll("-", "_")}.wasm`;
   const srcWasm = path.join(
     root,
     "target",
     "wasm32-unknown-unknown",
     "release",
-    wasmFile,
+    crate.wasm,
   );
   const destDir = path.join(root, "packages", "pdf", "wasm");
   mkdirSync(destDir, { recursive: true });
-  const destWasm = path.join(destDir, wasmFile);
+  const destWasm = path.join(destDir, crate.wasm);
   if (hasWasmOpt) {
     const opt = spawnSync(
       "wasm-opt",
@@ -37,7 +54,9 @@ for (const crate of CRATES) {
     );
     if (opt.status !== 0) process.exit(opt.status ?? 1);
   } else {
-    console.warn(`build-wasm: wasm-opt not found on PATH; copying ${wasmFile}`);
+    console.warn(
+      `build-wasm: wasm-opt not found on PATH; copying ${crate.wasm}`,
+    );
     copyFileSync(srcWasm, destWasm);
   }
   built += 1;

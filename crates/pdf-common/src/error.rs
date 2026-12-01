@@ -158,6 +158,36 @@ impl PdfWasmError {
         )
     }
 
+    pub fn latex_syntax_error(reason: &str, line: usize, column: usize) -> Self {
+        Self::new(
+            "PDF4017_LATEX_SYNTAX_ERROR",
+            PdfDomain::Parse,
+            true,
+            format!("LaTeX syntax error at line {line}, column {column}: {reason}"),
+            json!({ "reason": reason, "line": line, "column": column }),
+        )
+    }
+
+    pub fn latex_unsupported_feature(feature: &str, line: usize, column: usize) -> Self {
+        Self::new(
+            "PDF4018_LATEX_UNSUPPORTED_FEATURE",
+            PdfDomain::Manipulate,
+            true,
+            format!("Unsupported or restricted LaTeX feature '{feature}' at line {line}, column {column}"),
+            json!({ "feature": feature, "line": line, "column": column }),
+        )
+    }
+
+    pub fn latex_compile_failed(reason: &str, line: usize, column: usize) -> Self {
+        Self::new(
+            "PDF4019_LATEX_COMPILE_FAILED",
+            PdfDomain::Manipulate,
+            true,
+            format!("LaTeX compilation failed at line {line}, column {column}: {reason}"),
+            json!({ "reason": reason, "line": line, "column": column }),
+        )
+    }
+
     pub fn circular_reference(obj_num: u32, gen_num: u16) -> Self {
         Self::new(
             "PDF2007_CIRCULAR_REFERENCE",

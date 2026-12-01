@@ -9,9 +9,11 @@
     type PdfRectPt,
   } from "@zealakit/pdf";
   import { convertHtmlToPdfWithReport, convertPdfToHtml } from "@zealakit/pdf/html";
+  import { convertLatexToPdfWithReport, convertPdfToLatex } from "@zealakit/pdf/latex";
   import { convertPdfToMarkdown } from "@zealakit/pdf/markdown";
   import { renderPage } from "@zealakit/pdf/render";
   import { PdfPage, PdfRoot, PdfToolbar, PdfViewport } from "@zealakit/pdf-svelte";
+  import { DEFAULT_LATEX_SAMPLE } from "../../shared/latex-presets.js";
   import { formatBytes, generateMultiPageShowcasePdf } from "../../shared/workbench-helpers.js";
 
   let pdfBytes = $state<Uint8Array | null>(null);
@@ -25,8 +27,8 @@
   let pendingRedacts = $state<Array<{ pageIndex: number; rectPt: PdfRectPt }>>([]);
   let redactStart = $state<{ x: number; y: number } | null>(null);
   let extracted = $state("");
-  let exportText = $state("Click PDF -> HTML or PDF -> Markdown to convert.");
-  let exportKind = $state<"html" | "md">("html");
+  let exportText = $state("Click PDF -> HTML, Markdown, or LaTeX to convert.");
+  let exportKind = $state<"html" | "md" | "tex">("html");
   let matchCount = $state(0);
   let status = $state("Loading _sample/sample (1).pdf…");
   let canvasEl = $state<HTMLCanvasElement | null>(null);
@@ -204,11 +206,13 @@
       <aside class="panel">
         <h3>Extracted Text</h3>
         <div class="text-preview">{extracted}</div>
-        <h3 style="margin-top: 14px;">PDF → HTML / Markdown</h3>
+        <h3 style="margin-top: 14px;">PDF ↔ HTML / Markdown / LaTeX</h3>
         <div class="toolbar-row" style="margin-bottom: 8px;">
           <button type="button" onclick={async () => { if (!pdfBytes) return; const r = await convertPdfToHtml(pdfBytes); exportKind = "html"; exportText = r.html; }}>PDF → HTML</button>
           <button type="button" onclick={async () => { if (!pdfBytes) return; const r = await convertPdfToMarkdown(pdfBytes); exportKind = "md"; exportText = r.markdown; }}>PDF → Markdown</button>
-          <button type="button" onclick={() => downloadFileBytes(new TextEncoder().encode(exportText), exportKind === "html" ? "svelte-export.html" : "svelte-export.md", exportKind === "html" ? "text/html" : "text/markdown")}>Download</button>
+          <button type="button" onclick={async () => { if (!pdfBytes) return; const r = await convertPdfToLatex(pdfBytes, { includePreamble: true, tableStyle: "booktabs" }); exportKind = "tex"; exportText = r.latex; }}>PDF → LaTeX</button>
+          <button type="button" onclick={async () => { const res = await convertLatexToPdfWithReport(DEFAULT_LATEX_SAMPLE); await loadPdf(res.pdfBytes, "latex-compiled.pdf"); status = `Compiled LaTeX -> PDF (${res.pageCount} pages, ${res.diagnostics.length} diagnostics)`; }}>LaTeX → PDF</button>
+          <button type="button" onclick={() => downloadFileBytes(new TextEncoder().encode(exportText), exportKind === "html" ? "svelte-export.html" : exportKind === "tex" ? "svelte-export.tex" : "svelte-export.md", exportKind === "html" ? "text/html" : exportKind === "tex" ? "application/x-latex" : "text/markdown")}>Download</button>
         </div>
         <div class="text-preview">{exportText}</div>
       </aside>

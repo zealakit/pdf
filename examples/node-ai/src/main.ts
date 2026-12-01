@@ -14,6 +14,10 @@ import {
   convertHtmlToPdfWithReport,
   convertPdfToHtml,
 } from "@zealakit/pdf/html";
+import {
+  convertLatexToPdfWithReport,
+  convertPdfToLatex,
+} from "@zealakit/pdf/latex";
 import { convertPdfToMarkdown } from "@zealakit/pdf/markdown";
 import { renderPage } from "@zealakit/pdf/render";
 import {
@@ -21,7 +25,29 @@ import {
   signPdfCryptographic,
   verifyPdfSignatures,
 } from "@zealakit/pdf/sign";
-import { PDF_TOOL_DEFINITIONS } from "@zealakit/pdf/tools";
+import {
+  PDF_TOOL_DEFINITIONS,
+  createPdfToolExecutor,
+} from "@zealakit/pdf/tools";
+
+const SAMPLE_LATEX = `\\documentclass{article}
+\\usepackage[margin=54pt]{geometry}
+\\usepackage{booktabs}
+\\title{Báo cáo Kỹ thuật Tiếng Việt}
+\\author{Zealakit PDF}
+\\begin{document}
+\\maketitle
+\\section{Tổng quan}
+Biên dịch \\textbf{LaTeX} sang PDF với $E = mc^2$.
+\\begin{tabular}{lr}
+\\toprule
+Hạng mục & Giá trị \\\\
+\\midrule
+Hiệu năng & 99\\% \\\\
+\\bottomrule
+\\end{tabular}
+\\end{document}
+`;
 
 function derTlv(tag: number, content: Uint8Array): Uint8Array {
   const len =
@@ -150,11 +176,60 @@ const exportedHtml = await convertPdfToHtml(sampleBytes, {
 const exportedMd = await convertPdfToMarkdown(sampleBytes, {
   includeFrontmatter: true,
 });
+const latexPdf = await convertLatexToPdfWithReport(SAMPLE_LATEX);
+const exportedLatex = await convertPdfToLatex(sampleBytes, {
+  includePreamble: true,
+  tableStyle: "booktabs",
+});
+
+const toolStore = new Map<string, Uint8Array>();
+let toolSeq = 0;
+const executePdfTool = createPdfToolExecutor({
+  getBytes: async (ref) => {
+    const found = toolStore.get(ref);
+    if (!found) {
+      throw new Error(`Missing tool ref: ${ref}`);
+    }
+    return found;
+  },
+  putBytes: async (bytes) => {
+    const ref = `tool_${++toolSeq}`;
+    toolStore.set(ref, bytes);
+    return ref;
+  },
+});
+const latexToolCompiled = await executePdfTool("latex_to_pdf", {
+  latex: SAMPLE_LATEX,
+});
+const latexToolExported =
+  latexToolCompiled.ok &&
+  typeof (latexToolCompiled.data as { readonly outputRef?: unknown })
+    .outputRef === "string"
+    ? await executePdfTool("pdf_to_latex", {
+        fileRef: (latexToolCompiled.data as { readonly outputRef: string })
+          .outputRef,
+        tableStyle: "booktabs",
+      })
+    : null;
 
 console.log(
   JSON.stringify(
     {
       tools: PDF_TOOL_DEFINITIONS.map((t) => t.name),
+      latexPdf: {
+        pageCount: latexPdf.pageCount,
+        bytes: latexPdf.pdfBytes.byteLength,
+        diagnostics: latexPdf.diagnostics.length,
+      },
+      exportedLatex: {
+        pageCount: exportedLatex.pageCount,
+        isBestEffortReflow: exportedLatex.isBestEffortReflow,
+        chars: exportedLatex.latex.length,
+      },
+      latexToolRoundtrip: {
+        compiledOk: latexToolCompiled.ok,
+        exportedOk: latexToolExported?.ok ?? false,
+      },
       sampleInspection: {
         title: inspection.metadata.title,
         author: inspection.metadata.author,

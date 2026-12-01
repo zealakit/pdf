@@ -36,6 +36,10 @@ import {
   convertPdfToHtml,
   type HtmlToPdfWarning,
 } from "@zealakit/pdf/html";
+import {
+  convertLatexToPdfWithReport,
+  convertPdfToLatex,
+} from "@zealakit/pdf/latex";
 import { convertPdfToMarkdown } from "@zealakit/pdf/markdown";
 import { renderPage } from "@zealakit/pdf/render";
 import {
@@ -60,6 +64,7 @@ import {
   type HtmlPaperFormat,
   type HtmlPresetId,
 } from "../../shared/html-presets.js";
+import { DEFAULT_LATEX_SAMPLE } from "../../shared/latex-presets.js";
 import {
   buildSelfSignedX509WithSpki,
   formatBytes,
@@ -249,9 +254,10 @@ export function App() {
   const [htmlPageIndex, setHtmlPageIndex] = useState(0);
   const [htmlRenderAllPages, setHtmlRenderAllPages] = useState(false);
   const [exportedText, setExportedText] = useState<{
-    readonly kind: "html" | "md";
+    readonly kind: "html" | "md" | "tex";
     readonly content: string;
   } | null>(null);
+  const [latexInput, setLatexInput] = useState(DEFAULT_LATEX_SAMPLE);
   const [diffResult, setDiffResult] = useState<PdfDiffResult | null>(null);
   const [diffRevisedBytes, setDiffRevisedBytes] = useState<Uint8Array | null>(
     null,
@@ -1294,8 +1300,96 @@ export function App() {
                   >
                     Export PDF -&gt; Markdown
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void convertPdfToLatex(pdfBytes, {
+                        includePreamble: true,
+                        tableStyle: "booktabs",
+                      }).then((res) => {
+                        setExportedText({ kind: "tex", content: res.latex });
+                        setStatus(
+                          `Exported PDF to LaTeX (${res.pageCount} pages, best-effort reflow).`,
+                        );
+                      });
+                    }}
+                  >
+                    Export PDF -&gt; LaTeX
+                  </button>
                 </>
               )}
+            </div>
+            <div className="rail" style={{ gap: 6, marginTop: 10 }}>
+              <label htmlFor="latex-editor" style={{ fontWeight: 600 }}>
+                LaTeX -&gt; PDF Sandbox Compiler (@zealakit/pdf/latex)
+              </label>
+              <textarea
+                id="latex-editor"
+                rows={8}
+                value={latexInput}
+                onChange={(e) => setLatexInput(e.target.value)}
+              />
+              <div className="toolbar-row">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    void convertLatexToPdfWithReport(latexInput)
+                      .then(async (res) => {
+                        await loadPdfDocument(
+                          res.pdfBytes,
+                          "latex-compiled.pdf",
+                        );
+                        setStatus(
+                          `Compiled LaTeX -> PDF (${res.pageCount} pages, ${res.diagnostics.length} diagnostics, ${res.warnings.length} warnings).`,
+                        );
+                      })
+                      .catch((err: unknown) => {
+                        setStatus(
+                          err instanceof Error ? err.message : String(err),
+                        );
+                      });
+                  }}
+                >
+                  Compile LaTeX -&gt; PDF (Load in Viewer)
+                </button>
+              </div>
+            </div>
+            <div className="rail" style={{ gap: 6, marginTop: 10 }}>
+              <label htmlFor="latex-editor" style={{ fontWeight: 600 }}>
+                LaTeX -&gt; PDF Sandbox Compiler (@zealakit/pdf/latex)
+              </label>
+              <textarea
+                id="latex-editor"
+                rows={8}
+                value={latexInput}
+                onChange={(e) => setLatexInput(e.target.value)}
+              />
+              <div className="toolbar-row">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    void convertLatexToPdfWithReport(latexInput)
+                      .then(async (res) => {
+                        await loadPdfDocument(
+                          res.pdfBytes,
+                          "latex-compiled.pdf",
+                        );
+                        setStatus(
+                          `Compiled LaTeX -> PDF (${res.pageCount} pages, ${res.diagnostics.length} diagnostics, ${res.warnings.length} warnings).`,
+                        );
+                      })
+                      .catch((err: unknown) => {
+                        setStatus(
+                          err instanceof Error ? err.message : String(err),
+                        );
+                      });
+                  }}
+                >
+                  Compile LaTeX -&gt; PDF (Load in Viewer)
+                </button>
+              </div>
             </div>
             {exportedText && (
               <div className="rail" style={{ gap: 6 }}>
@@ -1306,7 +1400,9 @@ export function App() {
                       const mime =
                         exportedText.kind === "html"
                           ? "text/html;charset=utf-8"
-                          : "text/markdown;charset=utf-8";
+                          : exportedText.kind === "tex"
+                            ? "application/x-latex;charset=utf-8"
+                            : "text/markdown;charset=utf-8";
                       const blob = new Blob([exportedText.content], {
                         type: mime,
                       });
@@ -1316,7 +1412,9 @@ export function App() {
                       a.download =
                         exportedText.kind === "html"
                           ? "exported.html"
-                          : "exported.md";
+                          : exportedText.kind === "tex"
+                            ? "exported.tex"
+                            : "exported.md";
                       a.click();
                       setTimeout(() => URL.revokeObjectURL(url), 1000);
                     }}

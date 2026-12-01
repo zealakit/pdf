@@ -36,6 +36,12 @@ if (existsSync(pdfRootIndex)) {
   if (rootText.includes("./markdown")) {
     failures.push("packages/pdf/src/index.ts must NEVER import ./markdown");
   }
+  if (rootText.includes("./latex")) {
+    failures.push("packages/pdf/src/index.ts must NEVER import ./latex");
+  }
+  if (rootText.includes("./session")) {
+    failures.push("packages/pdf/src/index.ts must NEVER import ./session");
+  }
 }
 
 for (const fw of ["vanilla", "react", "vue", "svelte"]) {

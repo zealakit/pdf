@@ -12,10 +12,15 @@ import {
   convertHtmlToPdfWithReport,
   convertPdfToHtml,
 } from "@zealakit/pdf/html";
+import {
+  convertLatexToPdfWithReport,
+  convertPdfToLatex,
+} from "@zealakit/pdf/latex";
 import { convertPdfToMarkdown } from "@zealakit/pdf/markdown";
 import { renderPage } from "@zealakit/pdf/render";
 import { PdfPage, PdfRoot, PdfToolbar, PdfViewport } from "@zealakit/pdf-vue";
 import { PdfOutline } from "@zealakit/pdf-vue/outline";
+import { DEFAULT_LATEX_SAMPLE } from "../../shared/latex-presets.js";
 import {
   formatBytes,
   generateMultiPageShowcasePdf,
@@ -58,9 +63,9 @@ const App = defineComponent({
     const redactStart = ref<{ x: number; y: number } | null>(null);
     const extracted = ref("");
     const exportText = ref(
-      "Click PDF -> HTML or PDF -> Markdown to convert the active document.",
+      "Click PDF -> HTML, Markdown, or LaTeX to convert the active document.",
     );
-    const exportKind = ref<"html" | "md">("html");
+    const exportKind = ref<"html" | "md" | "tex">("html");
     const status = ref("Loading _sample/sample (1).pdf…");
     const matchCount = ref(0);
     const canvasRef = ref<HTMLCanvasElement | null>(null);
@@ -225,6 +230,23 @@ const App = defineComponent({
       exportKind.value = "md";
       exportText.value = res.markdown;
       status.value = `Exported Markdown (${res.markdown.length} chars)`;
+    }
+
+    async function runToLatex() {
+      if (!pdfBytes.value) return;
+      const res = await convertPdfToLatex(pdfBytes.value, {
+        includePreamble: true,
+        tableStyle: "booktabs",
+      });
+      exportKind.value = "tex";
+      exportText.value = res.latex;
+      status.value = `Exported LaTeX (${res.latex.length} chars)`;
+    }
+
+    async function runLatexToPdf() {
+      const res = await convertLatexToPdfWithReport(DEFAULT_LATEX_SAMPLE);
+      await loadPdf(res.pdfBytes, "latex-compiled.pdf");
+      status.value = `Compiled LaTeX -> PDF (${res.pageCount} pages, ${res.diagnostics.length} diagnostics)`;
     }
 
     return () =>
@@ -468,7 +490,7 @@ const App = defineComponent({
                   h(
                     "h3",
                     { style: { marginTop: "14px" } },
-                    "PDF → HTML / Markdown",
+                    "PDF ↔ HTML / Markdown / LaTeX",
                   ),
                   h(
                     "div",
@@ -491,15 +513,35 @@ const App = defineComponent({
                         "button",
                         {
                           type: "button",
+                          onClick: () => void runToLatex(),
+                        },
+                        "PDF → LaTeX",
+                      ),
+                      h(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => void runLatexToPdf(),
+                        },
+                        "LaTeX → PDF",
+                      ),
+                      h(
+                        "button",
+                        {
+                          type: "button",
                           onClick: () =>
                             downloadFileBytes(
                               new TextEncoder().encode(exportText.value),
                               exportKind.value === "html"
                                 ? "vue-export.html"
-                                : "vue-export.md",
+                                : exportKind.value === "tex"
+                                  ? "vue-export.tex"
+                                  : "vue-export.md",
                               exportKind.value === "html"
                                 ? "text/html"
-                                : "text/markdown",
+                                : exportKind.value === "tex"
+                                  ? "application/x-latex"
+                                  : "text/markdown",
                             ),
                         },
                         "Download",

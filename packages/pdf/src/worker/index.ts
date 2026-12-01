@@ -3,6 +3,7 @@ import {
   callCoreAuthenticate,
   callCoreClose,
   callCoreConvertHtml,
+  callCoreConvertLatex,
   callCoreDocTimestampFinalize,
   callCoreEmbedPdfPages,
   callCoreGenerateBytes,
@@ -148,6 +149,8 @@ export async function dispatchWorkerOp(
       return callCoreGenerateBytes(p["spec"]);
     case "convertHtml":
       return callCoreConvertHtml(p["spec"]);
+    case "convertLatex":
+      return callCoreConvertLatex(p["spec"]);
     case "diffPdfs":
       return callCoreTwoHandlesOptsJson(
         "pdf_diff_pdfs",
@@ -206,6 +209,12 @@ export async function dispatchWorkerOp(
     case "exportMarkdown":
       return callCoreHandleOptsBytesAndMeta(
         "pdf_export_markdown",
+        p["handleId"] as number,
+        p["options"] ?? {},
+      );
+    case "exportLatex":
+      return callCoreHandleOptsBytesAndMeta(
+        "pdf_export_latex",
         p["handleId"] as number,
         p["options"] ?? {},
       );

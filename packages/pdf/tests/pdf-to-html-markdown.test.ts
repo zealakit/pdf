@@ -101,8 +101,8 @@ describe("@zealakit/pdf PDF-to-HTML & PDF-to-Markdown", () => {
     assert.ok(mdFromBuf.markdown.includes("Quarterly Metrics"));
   });
 
-  test("[PDF-TOOL-01][PDF-TOOL-02][PDF-TOOL-05] 20-tool catalog executes pdf_to_markdown and pdf_to_html with MCP readOnlyHint", async () => {
-    assert.equal(PDF_TOOL_DEFINITIONS.length, 20);
+  test("[PDF-TOOL-01][PDF-TOOL-02][PDF-TOOL-05] 22-tool catalog executes pdf_to_markdown and pdf_to_html with MCP readOnlyHint", async () => {
+    assert.equal(PDF_TOOL_DEFINITIONS.length, 22);
     const mcp = toMcpTools(PDF_TOOL_DEFINITIONS);
     const mdTool = mcp.find((t) => t.name === "pdf_to_markdown");
     const htmlTool = mcp.find((t) => t.name === "pdf_to_html");

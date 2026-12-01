@@ -12,9 +12,14 @@ import {
   convertHtmlToPdfWithReport,
   convertPdfToHtml,
 } from "@zealakit/pdf/html";
+import {
+  convertLatexToPdfWithReport,
+  convertPdfToLatex,
+} from "@zealakit/pdf/latex";
 import { convertPdfToMarkdown } from "@zealakit/pdf/markdown";
 import { renderPage } from "@zealakit/pdf/render";
 import { createPdfViewer } from "@zealakit/pdf-vanilla";
+import { DEFAULT_LATEX_SAMPLE } from "../../shared/latex-presets.js";
 import {
   formatBytes,
   generateMultiPageShowcasePdf,
@@ -89,7 +94,7 @@ let pendingNotes: Array<{
 let pendingRedacts: Array<{ pageIndex: number; rectPt: PdfRectPt }> = [];
 let redactDragStart: { x: number; y: number } | null = null;
 let lastExportText = "";
-let lastExportKind: "html" | "md" = "html";
+let lastExportKind: "html" | "md" | "tex" = "html";
 
 function renderOverlays() {
   for (const old of pageStage.querySelectorAll(
@@ -361,14 +366,42 @@ btnToMd.addEventListener("click", async () => {
   statusBanner.textContent = `Exported Markdown (${res.markdown.length} chars)`;
 });
 
-const btnDlExport = el("button", { type: "button" }, ["Download HTML/MD"]);
+const btnToLatex = el("button", { type: "button" }, ["PDF → LaTeX"]);
+btnToLatex.addEventListener("click", async () => {
+  if (currentBytes.byteLength === 0) return;
+  const res = await convertPdfToLatex(currentBytes, {
+    includePreamble: true,
+    tableStyle: "booktabs",
+  });
+  lastExportKind = "tex";
+  lastExportText = res.latex;
+  exportPreview.textContent = res.latex;
+  statusBanner.textContent = `Exported LaTeX (${res.latex.length} chars, best-effort reflow)`;
+});
+
+const btnLatexToPdf = el("button", { type: "button" }, ["LaTeX → PDF"]);
+btnLatexToPdf.addEventListener("click", async () => {
+  const res = await convertLatexToPdfWithReport(DEFAULT_LATEX_SAMPLE);
+  await loadPdf(res.pdfBytes, "latex-compiled.pdf");
+  statusBanner.textContent = `Compiled LaTeX -> PDF (${res.pageCount} pages, ${res.diagnostics.length} diagnostics)`;
+});
+
+const btnDlExport = el("button", { type: "button" }, ["Download Export"]);
 btnDlExport.addEventListener("click", () => {
   if (!lastExportText) return;
   const bytes = new TextEncoder().encode(lastExportText);
   downloadFileBytes(
     bytes,
-    lastExportKind === "html" ? "export.html" : "export.md",
-    lastExportKind === "html" ? "text/html" : "text/markdown",
+    lastExportKind === "html"
+      ? "export.html"
+      : lastExportKind === "tex"
+        ? "export.tex"
+        : "export.md",
+    lastExportKind === "html"
+      ? "text/html"
+      : lastExportKind === "tex"
+        ? "application/x-latex"
+        : "text/markdown",
   );
 });
 
@@ -421,10 +454,14 @@ const shell = el("main", { class: "workbench" }, [
     el("aside", { class: "panel" }, [
       el("h3", {}, ["Extracted Text"]),
       textPreview,
-      el("h3", { style: "margin-top: 14px;" }, ["PDF → HTML / Markdown"]),
+      el("h3", { style: "margin-top: 14px;" }, [
+        "PDF ↔ HTML / Markdown / LaTeX",
+      ]),
       el("div", { class: "toolbar-row", style: "margin-bottom: 8px;" }, [
         btnToHtml,
         btnToMd,
+        btnToLatex,
+        btnLatexToPdf,
         btnDlExport,
       ]),
       exportPreview,

@@ -404,4 +404,70 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
       },
     },
   },
+  {
+    name: "pdf_to_latex",
+    description:
+      "Best-effort structural reflow converting bounded PDF page ranges into LaTeX source (sections, lists, tabular/booktabs tables, verbatim blocks, optional preamble, and bounded image assets).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        pages: {
+          type: "array",
+          items: { type: "integer", minimum: 0 },
+          maxItems: 10,
+        },
+        startPage: { type: "integer", minimum: 0 },
+        endPage: { type: "integer", minimum: 0 },
+        includePreamble: { type: "boolean" },
+        documentClass: { type: "string", enum: ["article", "report", "book"] },
+        tableStyle: { type: "string", enum: ["tabular", "booktabs"] },
+        stripHeadersFooters: { type: "boolean" },
+        extractImages: { type: "boolean" },
+        storeAsArtifact: { type: "boolean" },
+        password: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "latex_to_pdf",
+    description:
+      "Compile a sandboxed structural LaTeX source string (with optional preloaded imageRefs and UTF-8/Vietnamese support) into a selectable vector PDF.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["latex"],
+      properties: {
+        latex: { type: "string", minLength: 1, maxLength: 2_097_152 },
+        title: { type: "string" },
+        documentClass: { type: "string", enum: ["article", "report", "book"] },
+        pageSize: {
+          anyOf: [
+            { type: "string", enum: ["A4", "Letter"] },
+            {
+              type: "object",
+              additionalProperties: false,
+              required: ["widthPt", "heightPt"],
+              properties: {
+                widthPt: { type: "number", minimum: 72 },
+                heightPt: { type: "number", minimum: 72 },
+              },
+            },
+          ],
+        },
+        orientation: { type: "string", enum: ["portrait", "landscape"] },
+        marginsPt: { type: "object", additionalProperties: true },
+        headerText: { type: "string" },
+        footerText: { type: "string" },
+        strictMode: { type: "boolean" },
+        imageRefs: {
+          type: "object",
+          additionalProperties: { type: "string", minLength: 1 },
+        },
+        archivalProfile: { type: "string", enum: ["PDF/A-2b"] },
+      },
+    },
+  },
 ];

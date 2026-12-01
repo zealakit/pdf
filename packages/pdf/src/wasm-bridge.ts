@@ -89,6 +89,7 @@ type WasmExports = {
   ) => number;
   readonly pdf_generate: (specPtr: number, specLen: number) => number;
   readonly pdf_convert_html: (specPtr: number, specLen: number) => number;
+  readonly pdf_convert_latex: (specPtr: number, specLen: number) => number;
   readonly pdf_diff_pdfs: (
     baseHandleId: number,
     revisedHandleId: number,
@@ -134,6 +135,11 @@ type WasmExports = {
     optsLen: number,
   ) => number;
   readonly pdf_export_markdown: (
+    handleId: number,
+    optsPtr: number,
+    optsLen: number,
+  ) => number;
+  readonly pdf_export_latex: (
     handleId: number,
     optsPtr: number,
     optsLen: number,
@@ -523,6 +529,32 @@ export async function callCoreConvertHtml(spec: unknown): Promise<{
   };
 }
 
+export async function callCoreConvertLatex(spec: unknown): Promise<{
+  readonly pdfBytes: Uint8Array;
+  readonly pageCount: number;
+  readonly diagnostics: readonly unknown[];
+  readonly warnings: readonly unknown[];
+}> {
+  const exp = await ensureCoreWasm();
+  const specBytes = textEncoder.encode(JSON.stringify(spec));
+  let res: { readonly out: Uint8Array; readonly metaText: string } | undefined;
+  withAlloc(exp, specBytes, (sPtr, sLen) => {
+    exp.pdf_convert_latex(sPtr, sLen);
+    res = readResult(exp);
+  });
+  const meta = JSON.parse(res?.metaText ?? "{}") as {
+    readonly pageCount?: number;
+    readonly diagnostics?: readonly unknown[];
+    readonly warnings?: readonly unknown[];
+  };
+  return {
+    pdfBytes: res?.out ?? new Uint8Array(0),
+    pageCount: meta.pageCount ?? 1,
+    diagnostics: meta.diagnostics ?? [],
+    warnings: meta.warnings ?? [],
+  };
+}
+
 export async function callCoreTwoHandlesOptsJson<T>(
   fnName: "pdf_diff_pdfs",
   firstHandleId: number,
@@ -546,7 +578,8 @@ export async function callCoreHandleOptsBytesAndMeta<T>(
     | "pdf_doc_timestamp_prepare"
     | "pdf_convert_pdf_a"
     | "pdf_export_html"
-    | "pdf_export_markdown",
+    | "pdf_export_markdown"
+    | "pdf_export_latex",
   handleId: number,
   opts: unknown,
 ): Promise<{ readonly bytes: Uint8Array; readonly meta: T }> {

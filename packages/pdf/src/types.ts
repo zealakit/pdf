@@ -15,6 +15,7 @@ export type PdfErrorCategory =
   | "extract"
   | "manipulate"
   | "signature"
+  | "latex"
   | "render"
   | "ui";
 
@@ -52,6 +53,9 @@ export type PdfErrorCode =
   | "PDF4014_TIMESTAMP_FAILED"
   | "PDF4015_REVOCATION_FAILED"
   | "PDF4016_CERT_CHAIN_INVALID"
+  | "PDF4017_LATEX_SYNTAX_ERROR"
+  | "PDF4018_LATEX_UNSUPPORTED_FEATURE"
+  | "PDF4019_LATEX_COMPILE_FAILED"
   | "PDF5001_RENDER_FAILED"
   | "PDF5002_CANVAS_AREA_EXCEEDED"
   | "PDF5003_FONT_LOAD_FAILED"
@@ -80,6 +84,13 @@ function inferErrorCategory(
     code === "PDF4016_CERT_CHAIN_INVALID"
   ) {
     return "signature";
+  }
+  if (
+    code === "PDF4017_LATEX_SYNTAX_ERROR" ||
+    code === "PDF4018_LATEX_UNSUPPORTED_FEATURE" ||
+    code === "PDF4019_LATEX_COMPILE_FAILED"
+  ) {
+    return "latex";
   }
   return domain;
 }

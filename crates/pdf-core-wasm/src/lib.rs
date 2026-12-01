@@ -12,6 +12,7 @@ pub mod generate;
 pub mod html;
 pub mod incremental;
 pub mod inspect;
+pub mod latex;
 pub mod manipulate;
 pub mod ocg;
 pub mod ocr;
@@ -19,6 +20,7 @@ pub mod optimize;
 pub mod pagination;
 pub mod parser;
 pub mod pdf_to_html;
+pub mod pdf_to_latex;
 pub mod pdf_to_md;
 pub mod redact;
 pub mod store;
@@ -773,4 +775,32 @@ pub extern "C" fn pdf_doc_timestamp_finalize(
         |e| write_err(&e),
         |out| write_ok(out, b"{}".to_vec()),
     )
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_export_latex(handle_id: u32, opts_ptr: u32, opts_len: u32) -> u32 {
+    let opts = match parse_opts_json::<pdf_to_latex::PdfToLatexOpts>(opts_ptr, opts_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match store::with_handle(handle_id, |ctx| pdf_to_latex::export_pdf_to_latex(ctx, &opts)) {
+        Ok((packed_assets, meta)) => {
+            write_ok(packed_assets, serde_json::to_vec(&meta).unwrap_or_default())
+        }
+        Err(e) => write_err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_convert_latex(spec_ptr: u32, spec_len: u32) -> u32 {
+    let opts = match parse_opts_required::<latex::LatexConvertInput>(spec_ptr, spec_len) {
+        Ok(o) => o,
+        Err(e) => return write_err(&e),
+    };
+    match latex::convert_latex_to_pdf(&opts) {
+        Ok((pdf_bytes, meta)) => {
+            write_ok(pdf_bytes, serde_json::to_vec(&meta).unwrap_or_default())
+        }
+        Err(e) => write_err(&e),
+    }
 }

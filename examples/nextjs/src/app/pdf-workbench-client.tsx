@@ -14,9 +14,14 @@ import {
   convertHtmlToPdfWithReport,
   convertPdfToHtml,
 } from "@zealakit/pdf/html";
+import {
+  convertLatexToPdfWithReport,
+  convertPdfToLatex,
+} from "@zealakit/pdf/latex";
 import { convertPdfToMarkdown } from "@zealakit/pdf/markdown";
 import { renderPage } from "@zealakit/pdf/render";
 import { PdfPage, PdfRoot, PdfToolbar, PdfViewport } from "@zealakit/pdf-react";
+import { DEFAULT_LATEX_SAMPLE } from "../../../shared/latex-presets.js";
 import {
   formatBytes,
   generateMultiPageShowcasePdf,
@@ -63,9 +68,9 @@ export function PdfWorkbenchClient() {
   const redactStartRef = useRef<{ x: number; y: number } | null>(null);
   const [extracted, setExtracted] = useState("");
   const [exportText, setExportText] = useState(
-    "Click PDF -> HTML or PDF -> Markdown to convert.",
+    "Click PDF -> HTML, Markdown, or LaTeX to convert.",
   );
-  const [exportKind, setExportKind] = useState<"html" | "md">("html");
+  const [exportKind, setExportKind] = useState<"html" | "md" | "tex">("html");
   const [matchCount, setMatchCount] = useState(0);
   const [status, setStatus] = useState("Initializing Wasm…");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -394,7 +399,7 @@ export function PdfWorkbenchClient() {
           <aside className="panel">
             <h3>Extracted Text</h3>
             <div className="text-preview">{extracted}</div>
-            <h3 style={{ marginTop: 14 }}>PDF → HTML / Markdown</h3>
+            <h3 style={{ marginTop: 14 }}>PDF ↔ HTML / Markdown / LaTeX</h3>
             <div className="toolbar-row" style={{ marginBottom: 8 }}>
               <button
                 type="button"
@@ -420,13 +425,46 @@ export function PdfWorkbenchClient() {
               </button>
               <button
                 type="button"
+                onClick={async () => {
+                  if (!pdfBytes) return;
+                  const r = await convertPdfToLatex(pdfBytes, {
+                    includePreamble: true,
+                    tableStyle: "booktabs",
+                  });
+                  setExportKind("tex");
+                  setExportText(r.latex);
+                }}
+              >
+                PDF → LaTeX
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res =
+                    await convertLatexToPdfWithReport(DEFAULT_LATEX_SAMPLE);
+                  await loadPdf(res.pdfBytes, "latex-compiled.pdf");
+                  setStatus(
+                    `Compiled LaTeX -> PDF (${res.pageCount} pages, ${res.diagnostics.length} diagnostics)`,
+                  );
+                }}
+              >
+                LaTeX → PDF
+              </button>
+              <button
+                type="button"
                 onClick={() =>
                   downloadFileBytes(
                     new TextEncoder().encode(exportText),
                     exportKind === "html"
                       ? "nextjs-export.html"
-                      : "nextjs-export.md",
-                    exportKind === "html" ? "text/html" : "text/markdown",
+                      : exportKind === "tex"
+                        ? "nextjs-export.tex"
+                        : "nextjs-export.md",
+                    exportKind === "html"
+                      ? "text/html"
+                      : exportKind === "tex"
+                        ? "application/x-latex"
+                        : "text/markdown",
                   )
                 }
               >

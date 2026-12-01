@@ -53,6 +53,13 @@
       "bun": "./dist/markdown/node.js",
       "default": "./dist/markdown/index.js"
     },
+    "./latex": {
+      "types": "./dist/latex/index.d.ts",
+      "browser": "./dist/latex/browser.js",
+      "node": "./dist/latex/node.js",
+      "bun": "./dist/latex/node.js",
+      "default": "./dist/latex/index.js"
+    },
     "./session": {
       "types": "./dist/session/index.d.ts",
       "default": "./dist/session/index.js"

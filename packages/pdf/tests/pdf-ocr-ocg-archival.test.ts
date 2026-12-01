@@ -82,7 +82,7 @@ describe("@zealakit/pdf OCR, OCG layers, PDF/A-2b, and MCP annotations", () => {
     assert.equal(converted.report.violations.length, 0);
 
     const mcp = toMcpTools();
-    assert.equal(mcp.length, 20);
+    assert.equal(mcp.length, 22);
     assert.equal(
       mcp.find((t) => t.name === "pdf_inspect")?.annotations.readOnlyHint,
       true,

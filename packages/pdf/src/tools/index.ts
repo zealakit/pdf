@@ -147,6 +147,40 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
+function isValidImageMagic(bytes: Uint8Array): boolean {
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return true;
+  }
+  if (
+    bytes.byteLength >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return true;
+  }
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function createPdfToolExecutor(
   host: PdfToolHost,
   policy?: PdfToolPolicy,
@@ -154,6 +188,7 @@ export function createPdfToolExecutor(
   const maxPagesPerExtract = policy?.maxPagesPerExtract ?? 10;
   const maxTextChars = policy?.maxTextChars ?? 100_000;
   const maxInlineBase64Bytes = policy?.maxInlineBase64Bytes ?? 262_144;
+  const maxInputBytes = policy?.maxInputBytes ?? 52_428_800;
   const limits =
     policy?.maxInputBytes !== undefined
       ? { maxInputBytes: policy.maxInputBytes }
@@ -887,6 +922,202 @@ export function createPdfToolExecutor(
             await doc.dispose();
           }
         }
+        case "pdf_to_latex": {
+          const bytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const doc = await openPdf(bytes, { password, limits });
+          try {
+            const reqPages = Array.isArray(args["pages"])
+              ? (args["pages"] as number[]).slice(0, maxPagesPerExtract)
+              : undefined;
+            const startPage =
+              typeof args["startPage"] === "number"
+                ? Math.max(0, Math.floor(args["startPage"]))
+                : 0;
+            const endPage =
+              typeof args["endPage"] === "number"
+                ? Math.min(
+                    Math.floor(args["endPage"]),
+                    startPage + maxPagesPerExtract - 1,
+                    Math.max(0, doc.pageCount - 1),
+                  )
+                : Math.min(
+                    startPage + maxPagesPerExtract - 1,
+                    Math.max(0, doc.pageCount - 1),
+                  );
+            const extractImages = args["extractImages"] === true;
+            const storeAsArtifact = args["storeAsArtifact"] === true;
+            const { convertPdfToLatex } = await import("../latex/index.js");
+            const res = await convertPdfToLatex(doc, {
+              pages: reqPages,
+              startPage: reqPages === undefined ? startPage : undefined,
+              endPage: reqPages === undefined ? endPage : undefined,
+              includePreamble:
+                typeof args["includePreamble"] === "boolean"
+                  ? args["includePreamble"]
+                  : undefined,
+              documentClass:
+                args["documentClass"] === "article" ||
+                args["documentClass"] === "report" ||
+                args["documentClass"] === "book"
+                  ? args["documentClass"]
+                  : undefined,
+              tableStyle:
+                args["tableStyle"] === "tabular" ||
+                args["tableStyle"] === "booktabs"
+                  ? args["tableStyle"]
+                  : undefined,
+              stripHeadersFooters:
+                typeof args["stripHeadersFooters"] === "boolean"
+                  ? args["stripHeadersFooters"]
+                  : true,
+              imageMode: extractImages ? "extract" : "placeholder",
+            });
+            const assetRefs = [];
+            if (extractImages) {
+              for (const asset of res.assets) {
+                const outputRef = await host.putBytes(
+                  asset.bytes,
+                  asset.mimeType,
+                );
+                assetRefs.push({
+                  assetId: asset.assetId,
+                  pageIndex: asset.pageIndex,
+                  fileName: asset.fileName,
+                  mimeType: asset.mimeType,
+                  widthPx: asset.widthPx,
+                  heightPx: asset.heightPx,
+                  outputRef,
+                });
+              }
+            }
+            const oversized = res.latex.length > maxTextChars;
+            let outputRef: string | undefined;
+            if (storeAsArtifact || oversized) {
+              outputRef = await host.putBytes(
+                new TextEncoder().encode(res.latex),
+                "application/x-latex",
+              );
+            }
+            const lastRenderedPage =
+              res.pages[res.pages.length - 1]?.pageIndex ?? startPage;
+            const pagesTruncated =
+              reqPages === undefined && lastRenderedPage + 1 < doc.pageCount;
+            return {
+              ok: true,
+              data: {
+                latex: oversized
+                  ? res.latex.slice(0, maxTextChars)
+                  : storeAsArtifact
+                    ? undefined
+                    : res.latex,
+                outputRef,
+                preamble: res.preamble,
+                pages: res.pages,
+                assetRefs: extractImages ? assetRefs : undefined,
+                warnings: res.warnings,
+                isBestEffortReflow: res.isBestEffortReflow,
+                truncated: oversized || pagesTruncated,
+                nextPageIndex:
+                  oversized || pagesTruncated ? lastRenderedPage + 1 : null,
+              },
+            };
+          } finally {
+            await doc.dispose();
+          }
+        }
+        case "latex_to_pdf": {
+          const latex = String(args["latex"] ?? "");
+          if (latex.length === 0 || latex.length > 2_097_152) {
+            throw new PdfError(
+              "PDF1006_INVALID_TOOL_ARGS",
+              "runtime",
+              "latex_to_pdf requires latex between 1 and 2,097,152 chars.",
+              true,
+            );
+          }
+          let resolvedAssets: Record<string, Uint8Array> | undefined;
+          const rawImageRefs = args["imageRefs"];
+          if (
+            typeof rawImageRefs === "object" &&
+            rawImageRefs !== null &&
+            !Array.isArray(rawImageRefs)
+          ) {
+            resolvedAssets = {};
+            for (const [assetKey, refVal] of Object.entries(rawImageRefs)) {
+              if (typeof refVal !== "string" || refVal.length === 0) {
+                throw new PdfError(
+                  "PDF1006_INVALID_TOOL_ARGS",
+                  "runtime",
+                  `Invalid imageRef for asset "${assetKey}".`,
+                  true,
+                  { field: "imageRefs", assetKey },
+                );
+              }
+              const imgBytes = await host.getBytes(refVal);
+              if (
+                imgBytes.byteLength === 0 ||
+                imgBytes.byteLength > maxInputBytes ||
+                !isValidImageMagic(imgBytes)
+              ) {
+                throw new PdfError(
+                  "PDF1006_INVALID_TOOL_ARGS",
+                  "runtime",
+                  `Invalid or oversized image asset "${assetKey}" referenced by imageRefs.`,
+                  true,
+                  { field: "imageRefs", assetKey },
+                );
+              }
+              resolvedAssets[assetKey] = imgBytes;
+            }
+          }
+          const { convertLatexToPdfWithReport } =
+            await import("../latex/index.js");
+          const result = await convertLatexToPdfWithReport(latex, {
+            title:
+              typeof args["title"] === "string" ? args["title"] : undefined,
+            documentClass:
+              args["documentClass"] === "article" ||
+              args["documentClass"] === "report" ||
+              args["documentClass"] === "book"
+                ? args["documentClass"]
+                : undefined,
+            pageSize: args["pageSize"] as GeneratePdfSpec["pageSize"],
+            orientation: args["orientation"] as GeneratePdfSpec["orientation"],
+            marginsPt: args["marginsPt"] as GeneratePdfSpec["marginsPt"],
+            headerText:
+              typeof args["headerText"] === "string"
+                ? args["headerText"]
+                : undefined,
+            footerText:
+              typeof args["footerText"] === "string"
+                ? args["footerText"]
+                : undefined,
+            strictMode:
+              typeof args["strictMode"] === "boolean"
+                ? args["strictMode"]
+                : undefined,
+            assets: resolvedAssets,
+            archivalProfile:
+              args["archivalProfile"] === "PDF/A-2b" ? "PDF/A-2b" : undefined,
+            limits,
+          });
+          const outputRef = await host.putBytes(
+            result.pdfBytes,
+            "application/pdf",
+          );
+          return {
+            ok: true,
+            data: {
+              outputRef,
+              pageCount: result.pageCount,
+              byteLength: result.pdfBytes.byteLength,
+              diagnostics: result.diagnostics,
+              warnings: result.warnings,
+            },
+          };
+        }
         default:
           throw new PdfError(
             "PDF1006_INVALID_TOOL_ARGS",
@@ -962,6 +1193,7 @@ const READ_ONLY_TOOLS = new Set([
   "pdf_extract_tables",
   "pdf_to_markdown",
   "pdf_to_html",
+  "pdf_to_latex",
   "pdf_get_fields",
   "pdf_get_annotations",
   "pdf_render_pages",
@@ -984,7 +1216,8 @@ export function toMcpTools(
         destructiveHint:
           !readOnlyHint &&
           t.name !== "pdf_generate" &&
-          t.name !== "pdf_convert_html",
+          t.name !== "pdf_convert_html" &&
+          t.name !== "latex_to_pdf",
         idempotentHint: readOnlyHint,
       },
     };

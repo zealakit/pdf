@@ -105,5 +105,15 @@
     "test": "pnpm build && node --conditions=browser --import ./tests/setup.ts --test tests/*.test.ts",
     "clean": "rm -rf dist",
     "prepack": "pnpm run build"
-  }
+  },
+  "keywords": [
+    "pdf",
+    "svelte",
+    "svelte5",
+    "pdf-viewer",
+    "headless-ui",
+    "aschild",
+    "wasm",
+    "zealakit"
+  ]
 }

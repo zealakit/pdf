@@ -23,5 +23,12 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "clean": "rm -rf dist"
-  }
+  },
+  "keywords": [
+    "pdf",
+    "conformance",
+    "testing",
+    "headless-ui",
+    "zealakit"
+  ]
 }

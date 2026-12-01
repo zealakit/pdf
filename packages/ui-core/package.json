@@ -36,5 +36,12 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
     "test": "pnpm build && node --import ./tests/setup.ts --test tests/*.test.ts",
     "clean": "rm -rf dist"
-  }
+  },
+  "keywords": [
+    "pdf",
+    "ui-core",
+    "virtual-scroll",
+    "headless-ui",
+    "zealakit"
+  ]
 }

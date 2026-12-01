@@ -98,5 +98,14 @@
     "test": "pnpm build && node --import ./tests/setup.ts --test tests/*.test.ts",
     "clean": "rm -rf dist",
     "prepack": "pnpm run build"
-  }
+  },
+  "keywords": [
+    "pdf",
+    "react",
+    "pdf-viewer",
+    "headless-ui",
+    "aschild",
+    "wasm",
+    "zealakit"
+  ]
 }

@@ -64,5 +64,17 @@
     "oxlint": "1.94.0",
     "playwright": "^1.50.0",
     "typescript": "^6.0.3"
-  }
+  },
+  "keywords": [
+    "pdf",
+    "wasm",
+    "webassembly",
+    "rust",
+    "pdf-parser",
+    "pdf-generator",
+    "pdf-renderer",
+    "pades",
+    "pdfa",
+    "ai-tools"
+  ]
 }

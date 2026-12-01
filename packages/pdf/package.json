@@ -107,5 +107,22 @@
     "test": "pnpm build && node --test tests/*.test.ts",
     "clean": "rm -rf dist",
     "prepack": "pnpm run build"
-  }
+  },
+  "keywords": [
+    "pdf",
+    "wasm",
+    "webassembly",
+    "rust",
+    "pdf-parser",
+    "pdf-generator",
+    "pdf-renderer",
+    "html-to-pdf",
+    "pdf-to-markdown",
+    "latex-to-pdf",
+    "pdf-diff",
+    "pades",
+    "pdfa",
+    "ocr",
+    "ai-tools"
+  ]
 }

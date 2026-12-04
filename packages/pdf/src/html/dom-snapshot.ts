@@ -1,4 +1,8 @@
-import { isBlockedPrivateHost } from "../net-safety.js";
+import {
+  DEFAULT_MAX_FETCH_BYTES,
+  fetchSafeBytes,
+  isBlockedPrivateHost,
+} from "../net-safety.js";
 import { PdfError } from "../types.js";
 
 export type PdfElementLike = {
@@ -170,17 +174,10 @@ async function resolveImageUrl(
         bytes = new Uint8Array(0);
       }
     } else {
-      if (typeof fetch !== "function") {
-        throw new Error("fetch_unavailable");
-      }
-      const resp = await fetch(
-        safeUrl,
-        signal !== undefined ? { signal } : undefined,
-      );
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`);
-      }
-      bytes = new Uint8Array(await resp.arrayBuffer());
+      bytes = await fetchSafeBytes(safeUrl, {
+        signal,
+        maxBytes: DEFAULT_MAX_FETCH_BYTES,
+      });
     }
     if (bytes.byteLength > 4_194_304) {
       throw new Error("asset_too_large");

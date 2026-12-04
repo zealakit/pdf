@@ -3,6 +3,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type HTMLAttributes,
@@ -36,16 +37,36 @@ export function PdfRoot({
   ...rest
 }: PdfRootProps) {
   const [rootEl, setRootEl] = useState<HTMLElement | null>(null);
-  const controller = useMemo(
-    () =>
-      externalController ??
-      createPdfViewerController({ pageCount, initialPage, initialZoom }),
-    [externalController, pageCount, initialPage, initialZoom],
-  );
-  const state = useSyncExternalStore(
+  const internalControllerRef = useRef<PdfViewerController | null>(null);
+  if (externalController === undefined && internalControllerRef.current === null) {
+    internalControllerRef.current = createPdfViewerController({
+      pageCount,
+      initialPage,
+      initialZoom,
+    });
+  }
+  const controller = externalController ?? internalControllerRef.current!;
+
+  useEffect(() => {
+    if (pageCount !== undefined) {
+      controller.setPageCount(pageCount);
+    }
+  }, [controller, pageCount]);
+
+  const status = useSyncExternalStore(
     controller.store.subscribe,
-    controller.store.getSnapshot,
-    controller.store.getSnapshot,
+    () => controller.store.getSnapshot().status,
+    () => controller.store.getSnapshot().status,
+  );
+  const currentPage = useSyncExternalStore(
+    controller.store.subscribe,
+    () => controller.store.getSnapshot().currentPage,
+    () => controller.store.getSnapshot().currentPage,
+  );
+  const currentPageCount = useSyncExternalStore(
+    controller.store.subscribe,
+    () => controller.store.getSnapshot().pageCount,
+    () => controller.store.getSnapshot().pageCount,
   );
 
   useEffect(() => {
@@ -55,9 +76,12 @@ export function PdfRoot({
 
   useEffect(() => {
     return () => {
-      if (externalController === undefined) controller.destroy();
+      if (externalController === undefined) {
+        internalControllerRef.current?.destroy();
+        internalControllerRef.current = null;
+      }
     };
-  }, [controller, externalController]);
+  }, [externalController]);
 
   const ctx = useMemo(
     () => ({ controller, getRootElement: () => rootEl }),
@@ -74,9 +98,9 @@ export function PdfRoot({
           setRootEl(node instanceof HTMLElement ? node : null);
         }}
         data-slot="pdf-root"
-        data-state={state.status}
-        data-current-page={state.currentPage}
-        data-page-count={state.pageCount}
+        data-state={status}
+        data-current-page={currentPage}
+        data-page-count={currentPageCount}
         tabIndex={rest.tabIndex ?? 0}
         slotRole="region"
       >
@@ -93,21 +117,23 @@ export type PdfViewportProps = HTMLAttributes<HTMLDivElement> & {
 
 export function PdfViewport({ asChild, children, ...rest }: PdfViewportProps) {
   const { controller } = usePdfContext();
-  const state = useSyncExternalStore(
+  const zoom = useSyncExternalStore(
     controller.store.subscribe,
-    controller.store.getSnapshot,
-    controller.store.getSnapshot,
+    () => controller.store.getSnapshot().zoom,
+    () => controller.store.getSnapshot().zoom,
   );
+  const userOnScroll = rest.onScroll;
   return (
     <Slot
       {...rest}
       asChild={asChild}
       defaultTag="div"
       data-slot="pdf-viewport"
-      data-zoom={state.zoom}
+      data-zoom={zoom}
       onScroll={(e: React.UIEvent<HTMLDivElement>) => {
         const el = e.currentTarget;
         controller.setScrollViewport(el.scrollTop, el.clientHeight);
+        userOnScroll?.(e);
       }}
     >
       {children}
@@ -128,10 +154,10 @@ export function PdfPage({
   ...rest
 }: PdfPageProps) {
   const { controller } = usePdfContext();
-  const state = useSyncExternalStore(
+  const isActive = useSyncExternalStore(
     controller.store.subscribe,
-    controller.store.getSnapshot,
-    controller.store.getSnapshot,
+    () => controller.store.getSnapshot().currentPage === pageIndex,
+    () => controller.store.getSnapshot().currentPage === pageIndex,
   );
   return (
     <Slot
@@ -140,7 +166,7 @@ export function PdfPage({
       defaultTag="div"
       data-slot="pdf-page"
       data-page-index={pageIndex}
-      data-active={state.currentPage === pageIndex ? "true" : "false"}
+      data-active={isActive ? "true" : "false"}
     >
       {children}
     </Slot>

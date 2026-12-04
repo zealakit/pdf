@@ -7,7 +7,9 @@ use pdf_common::error::{PdfDomain, PdfWasmError};
 use pdf_common::wasm_abi::{with_input_bytes, write_err, write_ok};
 use serde_json::json;
 
-pub use pdf_common::wasm_abi::{alloc_bytes, dealloc_bytes, result_header_ptr};
+pub use pdf_common::wasm_abi::{
+    alloc_bytes, dealloc_bytes, result_header_ptr, shrink_last_output,
+};
 
 #[no_mangle]
 pub extern "C" fn pdf_render_page(

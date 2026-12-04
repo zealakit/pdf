@@ -11,6 +11,7 @@ type WasmExports = {
   readonly alloc_bytes: (len: number) => number;
   readonly dealloc_bytes: (ptr: number, len: number) => void;
   readonly result_header_ptr: () => number;
+  readonly shrink_last_output?: (thresholdBytes: number) => void;
   readonly pdf_open: (
     ptr: number,
     len: number,
@@ -241,6 +242,30 @@ export function getRenderWasmSource():
   return configuredRenderSource;
 }
 
+function serializeWasmSourceForWorker(
+  source: WebAssembly.Module | BufferSource | URL | string | undefined,
+): WebAssembly.Module | BufferSource | string | undefined {
+  if (typeof URL === "function" && source instanceof URL) {
+    return source.href;
+  }
+  return source;
+}
+
+export function getSerializableWasmInitOptions():
+  | {
+      readonly core?: WebAssembly.Module | BufferSource | string | undefined;
+      readonly render?: WebAssembly.Module | BufferSource | string | undefined;
+    }
+  | undefined {
+  if (configuredCoreSource === undefined && configuredRenderSource === undefined) {
+    return undefined;
+  }
+  return {
+    core: serializeWasmSourceForWorker(configuredCoreSource),
+    render: serializeWasmSourceForWorker(configuredRenderSource),
+  };
+}
+
 export async function normalizePdfInput(input: PdfInput): Promise<Uint8Array> {
   if (input instanceof Uint8Array) {
     return new Uint8Array(
@@ -374,22 +399,26 @@ function readResult(exports: WasmExports): {
       : new Uint8Array(0);
   const metaText = textDecoder.decode(metaBytes);
 
-  if (status !== 0) {
-    const parsed = JSON.parse(metaText) as WasmErrorPayload;
-    throw new PdfError(
-      parsed.code,
-      parsed.domain,
-      parsed.message,
-      parsed.recoverable,
-      parsed.details ?? {},
-    );
-  }
+  try {
+    if (status !== 0) {
+      const parsed = JSON.parse(metaText) as WasmErrorPayload;
+      throw new PdfError(
+        parsed.code,
+        parsed.domain,
+        parsed.message,
+        parsed.recoverable,
+        parsed.details ?? {},
+      );
+    }
 
-  const out =
-    outLen > 0
-      ? new Uint8Array(exports.memory.buffer, outPtr, outLen).slice()
-      : new Uint8Array(0);
-  return { out, metaText };
+    const out =
+      outLen > 0
+        ? new Uint8Array(exports.memory.buffer, outPtr, outLen).slice()
+        : new Uint8Array(0);
+    return { out, metaText };
+  } finally {
+    exports.shrink_last_output?.(4 * 1024 * 1024);
+  }
 }
 
 function withAlloc(

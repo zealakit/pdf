@@ -1,5 +1,5 @@
 import { convertToPdfA, openPdf } from "../api.js";
-import { isBlockedPrivateHost } from "../net-safety.js";
+import { fetchSafeBytes, isBlockedPrivateHost } from "../net-safety.js";
 import {
   PdfError,
   type FontLoader,
@@ -342,19 +342,10 @@ async function resolveLatexAssets(
           }
         }
       } else if (kind === "safe-url") {
-        if (typeof fetch !== "function") {
-          throw new Error("fetch_unavailable");
-        }
-        const resp = await fetch(
-          target,
-          options?.signal !== undefined
-            ? { signal: options.signal }
-            : undefined,
-        );
-        if (!resp.ok) {
-          throw new Error(`HTTP ${resp.status}`);
-        }
-        loaded = new Uint8Array(await resp.arrayBuffer());
+        loaded = await fetchSafeBytes(target, {
+          signal: options?.signal,
+          maxBytes: MAX_LATEX_ASSET_BYTES,
+        });
       } else if (policy === "throw") {
         throw new Error("missing_asset");
       }

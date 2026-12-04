@@ -88,6 +88,8 @@ const result = await exec("pdf_extract_text", { documentId: "doc-1" });
 ## Critical Invariants
 
 - **Resource cleanup:** Always call `await doc.dispose()` (or `await session.dispose()`) in `finally` to release Wasm handle memory.
+- **Workers & Wasm Initialization:** With `worker: "auto"` (default), core PDF operations spawn a Web Worker when `Worker` is available and automatically propagate `initPdfWasm` sources to workers. `renderPage` executes on the caller thread unless a custom rasterizer adapter is registered via `registerPdfRasterizerAdapter`.
+- **4-Adapter Viewer Parity:** `pdf-react`, `pdf-vue`, `pdf-svelte`, and `pdf-vanilla` all support `PdfViewport` scroll virtualization, dynamic `pageCount` updates (`0 -> N`) without resetting zoom/scroll, `data-active` on `PdfPage`, and `asChild` region binding.
 - **Signed PDFs & Redactions:** Incremental saves (`saveMode: "incremental"`) reject redactions (`PDF4005`) and repaired xref tables (`PDF4006`). Use `saveMode: "rewrite"` when redacting.
-- **SSRF & URL Hygiene:** Remote asset/TSA/AIA fetches block private/loopback/link-local hosts (`isBlockedPrivateHost`), and exported HTML/Markdown neutralizes `javascript:` / `data:text/html` links.
+- **SSRF & URL Hygiene:** Remote asset/TSA/AIA fetches block private/loopback/link-local/CGNAT (`100.64.0.0/10`) hosts (`isBlockedPrivateHost`), validate `redirect: "manual"` hops, enforce a 4 MiB streaming byte cap, and exported HTML/Markdown neutralize `javascript:` / `data:text/html` links.
 - **Runtime Validation:** AI tool calls validate arguments against `PDF_TOOL_DEFINITIONS` and fail fast with `PDF1006_INVALID_TOOL_ARGS` (`40`–`50` item limits, `maxInputBytes`, `linkUrl` scheme checks).

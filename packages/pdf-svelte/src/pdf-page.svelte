@@ -1,5 +1,7 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
+
+  import { getPdfContext } from "./context.js";
 
   type Props = {
     readonly pageIndex: number;
@@ -9,9 +11,20 @@
   };
 
   let { pageIndex, asChild = false, child, children }: Props = $props();
+  const { controller } = getPdfContext();
+  let currentPage = $state(controller.store.getSnapshot().currentPage);
+  const unsub = controller.store.subscribe(() => {
+    const nextPage = controller.store.getSnapshot().currentPage;
+    if (currentPage !== nextPage) {
+      currentPage = nextPage;
+    }
+  });
+  onDestroy(unsub);
+
   const slotProps = $derived({
     "data-slot": "pdf-page",
     "data-page-index": String(pageIndex),
+    "data-active": currentPage === pageIndex ? "true" : "false",
   });
 </script>
 

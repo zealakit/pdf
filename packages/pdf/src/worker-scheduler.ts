@@ -4,6 +4,7 @@ import {
   type PdfErrorCode,
   type PdfRuntimeConfig,
 } from "./types.js";
+import { getSerializableWasmInitOptions } from "./wasm-bridge.js";
 import { dispatchWorkerOp } from "./worker/index.js";
 
 export type PriorityLane = 0 | 1 | 2 | 3;
@@ -32,14 +33,65 @@ let runtimeConfig: PdfRuntimeConfig = {
 
 const activeWorkers = new Set<PooledWorker>();
 let dedicatedWorkerPromise: Promise<PooledWorker | null> | null = null;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+let totalInflight = 0;
+
+function clearIdleTimer(): void {
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
+function getTransferList(op: string, payload: unknown): ArrayBuffer[] {
+  if (
+    (op === "open" || op === "reload") &&
+    payload !== null &&
+    typeof payload === "object"
+  ) {
+    const p = payload as {
+      readonly transferInput?: unknown;
+      readonly bytes?: unknown;
+    };
+    if (
+      p.transferInput === true &&
+      p.bytes instanceof Uint8Array &&
+      p.bytes.buffer instanceof ArrayBuffer &&
+      p.bytes.buffer.byteLength > 0
+    ) {
+      return [p.bytes.buffer];
+    }
+  }
+  return [];
+}
+
+function scheduleIdleTermination(): void {
+  clearIdleTimer();
+  const timeoutMs = runtimeConfig.idleTimeoutMs;
+  if (
+    timeoutMs === undefined ||
+    timeoutMs <= 0 ||
+    !Number.isFinite(timeoutMs) ||
+    activeWorkers.size === 0 ||
+    totalInflight > 0 ||
+    handleWorkerMap.size > 0 ||
+    queue.length > 0
+  ) {
+    return;
+  }
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (totalInflight === 0 && handleWorkerMap.size === 0 && queue.length === 0) {
+      void disposePdfWorkers();
+    }
+  }, timeoutMs);
+  if (typeof idleTimer === "object" && idleTimer !== null && "unref" in idleTimer) {
+    (idleTimer as { readonly unref: () => void }).unref();
+  }
+}
 
 async function getOrCreateDedicatedWorker(): Promise<PooledWorker | null> {
   if (runtimeConfig.worker === false) {
-    return null;
-  }
-  const hasExplicitWorker =
-    runtimeConfig.worker === true || runtimeConfig.workerUrl !== undefined;
-  if (!hasExplicitWorker) {
     return null;
   }
   if (dedicatedWorkerPromise !== null) {
@@ -102,12 +154,38 @@ async function getOrCreateDedicatedWorker(): Promise<PooledWorker | null> {
           new URL("./worker/browser-worker.js", import.meta.url);
         const w = new Worker(wUrl, { type: "module" });
         const pooled: PooledWorker = {
-          call: (op, payload) =>
-            new Promise((resolve, reject) => {
+          call: (op, payload) => {
+            clearIdleTimer();
+            totalInflight++;
+            return new Promise((resolve, reject) => {
               const id = reqId++;
-              inflight.set(id, { resolve, reject });
-              w.postMessage({ id, op, payload });
-            }),
+              inflight.set(id, {
+                resolve: (v) => {
+                  totalInflight = Math.max(0, totalInflight - 1);
+                  resolve(v);
+                  scheduleIdleTermination();
+                },
+                reject: (e) => {
+                  totalInflight = Math.max(0, totalInflight - 1);
+                  reject(e);
+                  scheduleIdleTermination();
+                },
+              });
+              const transfer = getTransferList(op, payload);
+              try {
+                if (transfer.length > 0) {
+                  w.postMessage({ id, op, payload }, transfer);
+                } else {
+                  w.postMessage({ id, op, payload });
+                }
+              } catch (err) {
+                inflight.delete(id);
+                totalInflight = Math.max(0, totalInflight - 1);
+                scheduleIdleTermination();
+                reject(err);
+              }
+            });
+          },
           terminate: () => {
             rejectAllInflight(
               new PdfError(
@@ -139,6 +217,20 @@ async function getOrCreateDedicatedWorker(): Promise<PooledWorker | null> {
           );
         };
         activeWorkers.add(pooled);
+        const initOpts = getSerializableWasmInitOptions();
+        if (initOpts !== undefined) {
+          try {
+            await pooled.call("init", { options: initOpts });
+          } catch (initErr) {
+            activeWorkers.delete(pooled);
+            try {
+              await pooled.terminate();
+            } catch {
+              // Ignore worker termination failures
+            }
+            throw initErr;
+          }
+        }
         return pooled;
       } catch (err) {
         if (runtimeConfig.worker === true) {
@@ -159,7 +251,7 @@ async function getOrCreateDedicatedWorker(): Promise<PooledWorker | null> {
         )) as {
           readonly Worker: new (url: URL | string) => {
             on: (ev: string, fn: (arg: unknown) => void) => void;
-            postMessage: (msg: unknown) => void;
+            postMessage: (msg: unknown, transferList?: ArrayBuffer[]) => void;
             terminate: () => Promise<number>;
           };
         };
@@ -169,12 +261,38 @@ async function getOrCreateDedicatedWorker(): Promise<PooledWorker | null> {
         const w = new NodeWorker(wUrl);
         let terminating = false;
         const pooled: PooledWorker = {
-          call: (op, payload) =>
-            new Promise((resolve, reject) => {
+          call: (op, payload) => {
+            clearIdleTimer();
+            totalInflight++;
+            return new Promise((resolve, reject) => {
               const id = reqId++;
-              inflight.set(id, { resolve, reject });
-              w.postMessage({ id, op, payload });
-            }),
+              inflight.set(id, {
+                resolve: (v) => {
+                  totalInflight = Math.max(0, totalInflight - 1);
+                  resolve(v);
+                  scheduleIdleTermination();
+                },
+                reject: (e) => {
+                  totalInflight = Math.max(0, totalInflight - 1);
+                  reject(e);
+                  scheduleIdleTermination();
+                },
+              });
+              const transfer = getTransferList(op, payload);
+              try {
+                if (transfer.length > 0) {
+                  w.postMessage({ id, op, payload }, transfer);
+                } else {
+                  w.postMessage({ id, op, payload });
+                }
+              } catch (err) {
+                inflight.delete(id);
+                totalInflight = Math.max(0, totalInflight - 1);
+                scheduleIdleTermination();
+                reject(err);
+              }
+            });
+          },
           terminate: () => {
             terminating = true;
             rejectAllInflight(
@@ -210,6 +328,20 @@ async function getOrCreateDedicatedWorker(): Promise<PooledWorker | null> {
           onCrash(`PDF worker exited unexpectedly (code ${String(code)}).`);
         });
         activeWorkers.add(pooled);
+        const initOpts = getSerializableWasmInitOptions();
+        if (initOpts !== undefined) {
+          try {
+            await pooled.call("init", { options: initOpts });
+          } catch (initErr) {
+            activeWorkers.delete(pooled);
+            try {
+              await pooled.terminate();
+            } catch {
+              // Ignore worker termination failures
+            }
+            throw initErr;
+          }
+        }
         return pooled;
       } catch (err) {
         if (runtimeConfig.worker === true) {
@@ -264,6 +396,7 @@ export function markHandleDisposed(handleId: number): void {
   disposedHandles.add(handleId);
   handleWorkerMap.delete(handleId);
   handleBytesMap.delete(handleId);
+  scheduleIdleTermination();
 }
 
 export function simulateWorkerTrapForWorker(workerSlot = 0): void {
@@ -297,7 +430,20 @@ export function assertHandleActive(handleId: number): void {
   }
 }
 
+export async function broadcastWorkerInit(): Promise<void> {
+  const initOpts = getSerializableWasmInitOptions();
+  if (initOpts === undefined || activeWorkers.size === 0) {
+    return;
+  }
+  await Promise.all(
+    Array.from(activeWorkers).map((worker) =>
+      worker.call("init", { options: initOpts }).catch(() => undefined),
+    ),
+  );
+}
+
 export async function disposePdfWorkers(): Promise<void> {
+  clearIdleTimer();
   while (queue.length > 0) {
     const job = queue.shift();
     job?.reject(

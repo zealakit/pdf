@@ -63,6 +63,28 @@ pub fn with_handle_mut<R>(
     })
 }
 
+pub fn with_handles<R>(
+    handle_ids: &[u32],
+    f: impl FnOnce(&[&PdfDocContext]) -> Result<R, PdfWasmError>,
+) -> Result<R, PdfWasmError> {
+    HANDLE_TABLE.with(|cell| {
+        let table = cell.borrow();
+        let mut refs = Vec::with_capacity(handle_ids.len());
+        for &handle_id in handle_ids {
+            if handle_id == 0 {
+                return Err(disposed_err(handle_id));
+            }
+            let idx = (handle_id - 1) as usize;
+            let ctx = table
+                .get(idx)
+                .and_then(|s| s.as_ref())
+                .ok_or_else(|| disposed_err(handle_id))?;
+            refs.push(ctx);
+        }
+        f(&refs)
+    })
+}
+
 pub fn with_two_handles<R>(
     first_id: u32,
     second_id: u32,

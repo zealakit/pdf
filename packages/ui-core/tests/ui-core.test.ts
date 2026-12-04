@@ -82,4 +82,28 @@ describe("@zealakit/pdf-ui-core", () => {
     const pt = cssPointToPdfPoint(css.left, css.top, 792, 2, 0);
     assert.deepEqual(pt, { x: 10, y: 120 });
   });
+
+  test("[TEST-PDF-04] 500-page virtualization, setZoom scaling, setPageCount preservation, and Fenwick cache", () => {
+    const ctrl = createPdfViewerController({ pageCount: 0, initialZoom: 1 });
+    assert.equal(ctrl.store.getSnapshot().status, "idle");
+
+    ctrl.setZoom(1.5);
+    ctrl.setPageCount(500);
+    const snap = ctrl.store.getSnapshot();
+    assert.equal(snap.status, "ready");
+    assert.equal(snap.pageCount, 500);
+    assert.equal(snap.zoom, 1.5);
+    assert.equal(snap.pageHeights[0], 1200);
+
+    ctrl.setScrollViewport(120_000, 900);
+    const scrolled = ctrl.store.getSnapshot();
+    assert.ok(scrolled.visibleRange.startIndex > 50);
+    assert.ok(scrolled.visibleRange.endIndex < 500);
+
+    // Same pageHeights array reference hits Fenwick index cache on repeated scroll
+    const win1 = computeVirtualWindow(scrolled.pageHeights, 60_000, 900);
+    const win2 = computeVirtualWindow(scrolled.pageHeights, 60_500, 900);
+    assert.equal(win1.offsets, win2.offsets);
+    ctrl.destroy();
+  });
 });

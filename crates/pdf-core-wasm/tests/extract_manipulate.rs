@@ -1,7 +1,7 @@
 use pdf_core_wasm::manipulate::{
     merge_pdfs, split_pdf, MergeOpts, PageRangeSpec, SplitOpts,
 };
-use pdf_core_wasm::store::{remove_handle, with_handle};
+use pdf_core_wasm::store::{remove_handle, with_handle, with_handles};
 use pdf_core_wasm::tables::{extract_tables, ExtractTablesOpts};
 use pdf_core_wasm::text::{extract_text, search_text, ExtractTextOpts, SearchTextOpts};
 use pdf_core_wasm::{open_document, OpenOptions};
@@ -234,4 +234,43 @@ fn merge_renames_colliding_acroform_fields() {
     let _ = remove_handle(h0);
     let _ = remove_handle(h1);
     let _ = remove_handle(hm);
+}
+
+#[test]
+fn merge_2050_handles_iteratively_without_stack_overflow_test_pdf_05() {
+    let single_page = build_pdf(
+        &[
+            (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
+            (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec()),
+            (3, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_vec()),
+        ],
+        "",
+    );
+
+    let count = 2_050usize;
+    let mut handles = Vec::with_capacity(count);
+    for _ in 0..count {
+        handles.push(open_document(&single_page, &OpenOptions::default()).expect("open"));
+    }
+
+    let merged = with_handles(&handles, |refs| {
+        merge_pdfs(
+            refs,
+            &MergeOpts {
+                form_conflict_policy: None,
+                bookmark_titles: None,
+                strip_dangerous_actions: Some(false),
+            },
+        )
+    })
+    .expect("merge 2050 handles");
+
+    let hm = open_document(&merged, &OpenOptions::default()).expect("open merged");
+    let page_count = with_handle(hm, |ctx| Ok(ctx.document.pages.len())).expect("pages");
+    assert_eq!(page_count, count);
+
+    let _ = remove_handle(hm);
+    for h in handles {
+        let _ = remove_handle(h);
+    }
 }

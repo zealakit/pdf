@@ -104,7 +104,7 @@ if (img.format === "png") {
 | Import Path | What It Does | Key Exports |
 | --- | --- | --- |
 | `@zealakit/pdf` | Open, inspect, extract, split/merge, forms, edit, generate, optimize, OCR, OCG layers, PDF/A-2b | `openPdf`, `inspectPdf`, `extractText`, `extractTables`, `generatePdf`, `exportDocumentToPdf`, `exportTableToPdf`, `optimizePdf`, `validatePdfArchival`, `convertToPdfA` |
-| `@zealakit/pdf/render` | Pure-Rust `tiny-skia` page rasterizer (`png`, `jpeg`, `webp`, `raw-rgba`) | `renderPage`, `renderPages`, `registerPdfRasterizerAdapter` |
+| `@zealakit/pdf/render` | Pure-Rust `tiny-skia` page rasterizer (`png`, `jpeg`, `webp`, `raw-rgba`); runs on the caller thread unless a custom adapter is registered | `renderPage`, `renderPages`, `registerPdfRasterizerAdapter` |
 | `@zealakit/pdf/html` | HTML/CSS/DOM <-> PDF conversion with XSS sanitization | `convertHtmlToPdf`, `convertHtmlToPdfWithReport`, `convertPdfToHtml` |
 | `@zealakit/pdf/markdown` | RAG-ready GFM Markdown <-> PDF conversion | `convertPdfToMarkdown`, `convertMarkdownToPdf`, `convertMarkdownToPdfWithReport` |
 | `@zealakit/pdf/latex` | Safe-subset LaTeX <-> PDF conversion | `convertLatexToPdf`, `convertLatexToPdfWithReport`, `convertPdfToLatex` |
@@ -112,11 +112,11 @@ if (img.format === "png") {
 | `@zealakit/pdf/sign` | PAdES-B-B / B-T / B-LT / B-LTA digital signatures & verification | `signPdfCryptographic`, `verifyPdfSignatures`, `createWebCryptoSigner`, `createPkcs12Signer`, `finalizePadesArchival` |
 | `@zealakit/pdf/session` | Stateful undo/redo history for interactive editing flows | `createPdfSession`, `createPdfHistory`, `reloadFromBytes` |
 | `@zealakit/pdf/tools` | **22** AI tool schemas & executor (OpenAI, Anthropic, Gemini, MCP) | `PDF_TOOL_DEFINITIONS`, `createPdfToolExecutor`, `toOpenAiTools`, `toAnthropicTools`, `toGeminiTools`, `toMcpTools` |
-| `@zealakit/pdf/worker` | Browser Web Worker & Node `worker_threads` dispatchers | `dispatchWorkerOp` |
+| `@zealakit/pdf/worker` | Browser Web Worker & Node `worker_threads` dispatchers (`worker: "auto"` spawns a Worker when `Worker` is available and propagates `initPdfWasm` sources) | `dispatchWorkerOp` |
 
 ### View-Only UI Packages (9 Subpaths Each)
 
-Every UI package ([`pdf-react`](./packages/pdf-react/README.md), [`pdf-vue`](./packages/pdf-vue/README.md), [`pdf-svelte`](./packages/pdf-svelte/README.md), [`pdf-vanilla`](./packages/pdf-vanilla/README.md)) shares the exact same 9 view-only subpaths:
+Every UI package ([`pdf-react`](./packages/pdf-react/README.md), [`pdf-vue`](./packages/pdf-vue/README.md), [`pdf-svelte`](./packages/pdf-svelte/README.md), [`pdf-vanilla`](./packages/pdf-vanilla/README.md)) shares the exact same 9 view-only subpaths with full parity for scroll virtualization (`PdfViewport`), dynamic `pageCount` updates, `data-active` on `PdfPage`, and `asChild` region binding:
 
 - `.` (Root viewer: `PdfRoot`, `PdfViewport`, `PdfPage`, `PdfToolbar`)
 - `./outline` (`PdfOutline`)

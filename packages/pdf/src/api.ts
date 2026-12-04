@@ -46,6 +46,7 @@ import {
 import { normalizePdfInput, setCoreWasmSource } from "./wasm-bridge.js";
 import {
   assertHandleActive,
+  broadcastWorkerInit,
   markHandleDisposed,
   markHandlePinned,
   schedulePdfOp,
@@ -56,7 +57,7 @@ export { configurePdfRuntime, disposePdfWorkers } from "./worker-scheduler.js";
 
 export async function initPdfWasm(options?: PdfWasmInitOptions): Promise<void> {
   setCoreWasmSource(options);
-  await schedulePdfOp("init", { options }, 0);
+  await broadcastWorkerInit();
 }
 
 function serializeFonts(
@@ -101,11 +102,20 @@ async function withFontLoaderRetry<T>(
   }
 }
 
+const handleFinalizationRegistry =
+  typeof FinalizationRegistry === "function"
+    ? new FinalizationRegistry((handleId: number) => {
+        markHandleDisposed(handleId);
+        void schedulePdfOp("close", { handleId }, 2).catch(() => undefined);
+      })
+    : null;
+
 function createDocumentHandle(
   handleId: number,
   pageCount: number,
 ): PdfDocumentHandle {
   let disposed = false;
+  const finalizationToken = { handleId };
 
   const ensureActive = (): void => {
     if (disposed) {
@@ -120,7 +130,7 @@ function createDocumentHandle(
     assertHandleActive(handleId);
   };
 
-  return {
+  const handle: PdfDocumentHandle = {
     id: String(handleId),
     get pageCount(): number {
       return pageCount;
@@ -456,6 +466,7 @@ function createDocumentHandle(
         return;
       }
       disposed = true;
+      handleFinalizationRegistry?.unregister(finalizationToken);
       markHandleDisposed(handleId);
       await schedulePdfOp("close", { handleId }, 2).catch(() => undefined);
     },
@@ -463,13 +474,31 @@ function createDocumentHandle(
       await this.dispose();
     },
   };
+  handleFinalizationRegistry?.register(handle, handleId, finalizationToken);
+  return handle;
 }
 
 export async function openPdf(
   input: PdfInput,
   options?: PdfOpenOptions,
 ): Promise<PdfDocumentHandle> {
-  const bytes = await normalizePdfInput(input);
+  const transferInput = options?.transferInput === true;
+  let bytes: Uint8Array;
+  if (transferInput && input instanceof Uint8Array) {
+    bytes =
+      input.byteOffset === 0 && input.byteLength === input.buffer.byteLength
+        ? input
+        : new Uint8Array(
+            input.buffer,
+            input.byteOffset,
+            input.byteLength,
+          ).slice();
+  } else if (transferInput && input instanceof ArrayBuffer) {
+    bytes = new Uint8Array(input);
+  } else {
+    bytes = await normalizePdfInput(input);
+  }
+  const cachedBytes = transferInput ? bytes.slice() : bytes;
   const opened = await schedulePdfOp<{
     readonly handleId: number;
     readonly pageCount: number;
@@ -477,6 +506,7 @@ export async function openPdf(
     "open",
     {
       bytes,
+      transferInput,
       options: {
         password: options?.password,
         allowEncryptedInspect: options?.allowEncryptedInspect,
@@ -487,7 +517,7 @@ export async function openPdf(
     options?.signal,
   );
   markHandlePinned(opened.handleId, 0);
-  setHandleBytes(opened.handleId, bytes);
+  setHandleBytes(opened.handleId, cachedBytes);
   return createDocumentHandle(opened.handleId, opened.pageCount);
 }
 
@@ -638,21 +668,37 @@ export async function insertBlankPages(
   indices: readonly number[],
   options?: PdfOpenOptions,
 ): Promise<Uint8Array> {
-  return withTempDoc(input, options, async (doc) => {
-    const afterPageIndex = indices.length > 0 ? indices[0] : 0;
-    return schedulePdfOp<Uint8Array>(
-      "insertBlank",
-      {
-        handleId: Number(doc.id),
-        options: {
-          afterPageIndex,
-          count: indices.length.valueOf() || 1,
+  if (indices.length === 0) {
+    return normalizePdfInput(input);
+  }
+  const sortedDesc = [...indices].sort((a, b) => b - a);
+  let currentBytes = await normalizePdfInput(input);
+  for (const afterPageIndex of sortedDesc) {
+    if (!Number.isInteger(afterPageIndex) || afterPageIndex < 0) {
+      throw new PdfError(
+        "PDF3001_PAGE_OUT_OF_RANGE",
+        "document",
+        `Page index ${afterPageIndex} is out of range.`,
+        true,
+        { pageIndex: afterPageIndex },
+      );
+    }
+    currentBytes = await withTempDoc(currentBytes, options, (doc) =>
+      schedulePdfOp<Uint8Array>(
+        "insertBlank",
+        {
+          handleId: Number(doc.id),
+          options: {
+            afterPageIndex,
+            count: 1,
+          },
         },
-      },
-      2,
-      options?.signal,
+        2,
+        options?.signal,
+      ),
     );
-  });
+  }
+  return currentBytes;
 }
 
 export async function deletePages(

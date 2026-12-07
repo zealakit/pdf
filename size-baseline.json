@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "ceilingsGzBytes": {
     "packages/pdf/dist/index.js": 24576,
     "packages/pdf/dist/html/index.js": 14336,
@@ -8,7 +8,7 @@
     "packages/pdf/dist/diff/index.js": 12288,
     "packages/pdf/dist/sign/index.js": 12288,
     "packages/pdf/dist/tools/index.js": 24576,
-    "packages/pdf/wasm/pdf_core_wasm.wasm": 589824,
+    "packages/pdf/wasm/pdf_core_wasm.wasm": 614400,
     "packages/pdf/wasm/pdf_render_wasm.wasm": 1887436,
     "packages/pdf-vanilla/dist/index.js": 25600,
     "packages/pdf-react/dist/index.js": 25600,

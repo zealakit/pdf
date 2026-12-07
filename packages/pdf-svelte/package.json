@@ -1,6 +1,6 @@
 {
   "name": "@zealakit/pdf-svelte",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "private": false,
   "type": "module",
   "sideEffects": false,
@@ -85,19 +85,19 @@
   },
   "dependencies": {},
   "peerDependencies": {
-    "@zealakit/pdf": "^1.0.0-beta.1",
-    "@zealakit/ui-engine": "^1.0.0-beta.1",
+    "@zealakit/pdf": "^1.0.0-beta.2",
+    "@zealakit/ui-engine": "^1.0.0-beta.2",
     "svelte": ">=5 <6"
   },
   "devDependencies": {
-    "@sveltejs/package": "^2.3.0",
+    "@sveltejs/package": "^3.0.3",
     "@zealakit/pdf": "workspace:*",
     "@zealakit/pdf-conformance": "workspace:*",
     "@zealakit/pdf-ui-core": "workspace:*",
-    "@zealakit/ui-engine": "^1.0.0-beta.1",
+    "@zealakit/ui-engine": "^1.0.0-beta.2",
     "happy-dom": "^21.0.4",
-    "svelte": "^5.19.0",
-    "svelte-check": "^4.1.0"
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9"
   },
   "scripts": {
     "build": "rm -rf dist .svelte-kit && svelte-package -i src -o dist && node ../../scripts/vendor-core.mjs packages/pdf-svelte",

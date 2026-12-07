@@ -3,7 +3,7 @@
 ![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
 Bộ công cụ PDF viết bằng Rust/WebAssembly hiệu năng cao, không phụ thuộc runtime ngoài — chạy đồng nhất trên **Trình duyệt, Node.js (`>=20`), Bun, Edge** và **AI Agents**, đi kèm 4 bộ UI adapter không kèm style cho **React, Vue 3, Svelte 5 và Vanilla DOM**.
 
-- **Phiên bản:** `1.0.0-beta.1`
+- **Phiên bản:** `1.0.0-beta.2`
 - **Giấy phép:** MIT (`nqhed - Huy Ed. Nguyen`)
 - **Ngôn ngữ:** [English](./README.md) | Tiếng Việt | [中文](./README_CN.md)
 

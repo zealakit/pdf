@@ -62,6 +62,50 @@ export class FenwickTree {
   }
 }
 
+type CachedWindowEntry = {
+  readonly tree: FenwickTree;
+  readonly offsets: readonly number[];
+  readonly totalHeight: number;
+};
+
+const windowIndexCache = new WeakMap<
+  readonly number[],
+  Map<number, CachedWindowEntry>
+>();
+
+function getOrBuildWindowIndex(
+  pageHeights: readonly number[],
+  gapPx: number,
+): CachedWindowEntry {
+  let byGap = windowIndexCache.get(pageHeights);
+  if (byGap === undefined) {
+    byGap = new Map();
+    windowIndexCache.set(pageHeights, byGap);
+  }
+  const existing = byGap.get(gapPx);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const count = pageHeights.length;
+  const slots = Array.from({ length: count }, () => 0);
+  const offsets: number[] = Array.from({ length: count }, () => 0);
+  let y = 0;
+  for (let i = 0; i < count; i += 1) {
+    offsets[i] = y;
+    const step =
+      Math.max(1, pageHeights[i] ?? 800) + (i < count - 1 ? gapPx : 0);
+    slots[i] = step;
+    y += step;
+  }
+  const entry: CachedWindowEntry = {
+    tree: new FenwickTree(slots),
+    offsets,
+    totalHeight: y,
+  };
+  byGap.set(gapPx, entry);
+  return entry;
+}
+
 export function computeVirtualWindow(
   pageHeights: readonly number[],
   scrollTop: number,
@@ -73,18 +117,10 @@ export function computeVirtualWindow(
   if (count === 0) {
     return { startIndex: 0, endIndex: -1, totalHeight: 0, offsets: [] };
   }
-  const slots = Array.from({ length: count }, () => 0);
-  const offsets: number[] = Array.from({ length: count }, () => 0);
-  let y = 0;
-  for (let i = 0; i < count; i += 1) {
-    offsets[i] = y;
-    const step =
-      Math.max(1, pageHeights[i] ?? 800) + (i < count - 1 ? gapPx : 0);
-    slots[i] = step;
-    y += step;
-  }
-  const tree = new FenwickTree(slots);
-  const totalHeight = y;
+  const { tree, offsets, totalHeight } = getOrBuildWindowIndex(
+    pageHeights,
+    gapPx,
+  );
   const viewBottom = scrollTop + Math.max(1, viewportHeight);
 
   const first = tree.lowerBound(Math.max(0, scrollTop));

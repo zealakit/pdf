@@ -17,17 +17,17 @@ name = "pdf_core_wasm"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pdf-common = { package = "zealakit-pdf-common", version = "1.0.0-beta.1", path = "../pdf-common" }
+pdf-common = { package = "zealakit-pdf-common", version = "1.0.0-beta.2", path = "../pdf-common" }
 serde.workspace = true
 serde_json.workspace = true
 flate2 = { version = "1.0", default-features = false, features = [
   "rust_backend",
 ] }
-aes = "0.8"
-cbc = { version = "0.1", features = ["alloc"] }
-sha2 = "0.10"
-md-5 = "0.10"
+aes = "0.9.4"
+cbc = { version = "0.2.1", features = ["alloc"] }
+sha2 = "0.11.3"
+md-5 = "0.11.0"
 unicode-normalization = "0.1"
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
-zune-jpeg = { version = "0.4", default-features = false }
-jpeg-encoder = { version = "0.6", default-features = false }
+zune-jpeg = { version = "0.5.15", default-features = false }
+jpeg-encoder = { version = "0.7.1", default-features = false }

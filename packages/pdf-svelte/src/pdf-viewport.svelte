@@ -20,6 +20,12 @@
   const slotProps = $derived({
     "data-slot": "pdf-viewport",
     "data-zoom": String(zoom),
+    onscroll: (e: Event) => {
+      const el = e.currentTarget as HTMLElement | null;
+      if (el !== null) {
+        controller.setScrollViewport(el.scrollTop, el.clientHeight);
+      }
+    },
   });
 </script>
 

@@ -2,7 +2,7 @@ use aes::cipher::KeyInit;
 use aes::{Aes128, Aes256};
 use cbc::cipher::{
     block_padding::{NoPadding, Pkcs7},
-    BlockDecryptMut, BlockEncryptMut, KeyIvInit,
+    BlockModeDecrypt, BlockModeEncrypt, KeyIvInit,
 };
 use md5::{Digest as Md5Digest, Md5};
 use pdf_common::error::{PdfDomain, PdfWasmError};
@@ -305,7 +305,7 @@ fn r6_kdf(password: &[u8], salt: &[u8], u_data: &[u8]) -> [u8; 32] {
                     block[i] = chunk[i] ^ prev[i];
                 }
                 let mut ga = aes::Block::from(block);
-                aes::cipher::BlockEncrypt::encrypt_block(&c, &mut ga);
+                aes::cipher::BlockCipherEncrypt::encrypt_block(&c, &mut ga);
                 let enc_bytes: [u8; 16] = ga.into();
                 prev = enc_bytes;
                 encrypted.extend_from_slice(&enc_bytes);
@@ -340,7 +340,7 @@ fn aes256_ecb_or_cbc_zero_iv_decrypt(key: &[u8; 32], ciphertext: &[u8]) -> Optio
     let iv = [0u8; 16];
     let mut buf = ciphertext.to_vec();
     let dec = Aes256CbcDec::new_from_slices(key, &iv).ok()?;
-    let pt = dec.decrypt_padded_mut::<NoPadding>(&mut buf).ok()?;
+    let pt = dec.decrypt_padded::<NoPadding>(&mut buf).ok()?;
     Some(pt.to_vec())
 }
 
@@ -615,7 +615,7 @@ pub fn decrypt_bytes(
                 return ct;
             }
             if let Ok(dec) = Aes128CbcDec::new_from_slices(&key[..16], iv) {
-                if let Ok(pt) = dec.decrypt_padded_mut::<cbc::cipher::block_padding::Pkcs7>(&mut ct) {
+                if let Ok(pt) = dec.decrypt_padded::<cbc::cipher::block_padding::Pkcs7>(&mut ct) {
                     return pt.to_vec();
                 }
             }
@@ -631,7 +631,7 @@ pub fn decrypt_bytes(
                 return ct;
             }
             if let Ok(dec) = Aes256CbcDec::new_from_slices(&fk[..32], iv) {
-                if let Ok(pt) = dec.decrypt_padded_mut::<cbc::cipher::block_padding::Pkcs7>(&mut ct) {
+                if let Ok(pt) = dec.decrypt_padded::<cbc::cipher::block_padding::Pkcs7>(&mut ct) {
                     return pt.to_vec();
                 }
             }
@@ -787,7 +787,7 @@ fn encrypt_obj_bytes(
                     json!({}),
                 )
             })?;
-            let ct = enc.encrypt_padded_mut::<Pkcs7>(&mut buf, data.len()).map_err(|_| {
+            let ct = enc.encrypt_padded::<Pkcs7>(&mut buf, data.len()).map_err(|_| {
                 PdfWasmError::new(
                     "PDF1004_WASM_TRAP",
                     PdfDomain::Manipulate,
@@ -824,7 +824,7 @@ fn encrypt_obj_bytes(
                     json!({}),
                 )
             })?;
-            let ct = enc.encrypt_padded_mut::<Pkcs7>(&mut buf, data.len()).map_err(|_| {
+            let ct = enc.encrypt_padded::<Pkcs7>(&mut buf, data.len()).map_err(|_| {
                 PdfWasmError::new(
                     "PDF1004_WASM_TRAP",
                     PdfDomain::Manipulate,
@@ -982,7 +982,7 @@ pub fn set_pdf_encryption(
                 json!({}),
             )
         })?;
-        enc_ue.encrypt_padded_mut::<NoPadding>(&mut ue_buf, 32).map_err(|_| {
+        enc_ue.encrypt_padded::<NoPadding>(&mut ue_buf, 32).map_err(|_| {
             PdfWasmError::new(
                 "PDF1004_WASM_TRAP",
                 PdfDomain::Manipulate,
@@ -1013,7 +1013,7 @@ pub fn set_pdf_encryption(
                 json!({}),
             )
         })?;
-        enc_oe.encrypt_padded_mut::<NoPadding>(&mut oe_buf, 32).map_err(|_| {
+        enc_oe.encrypt_padded::<NoPadding>(&mut oe_buf, 32).map_err(|_| {
             PdfWasmError::new(
                 "PDF1004_WASM_TRAP",
                 PdfDomain::Manipulate,
@@ -1038,7 +1038,7 @@ pub fn set_pdf_encryption(
             )
         })?;
         let mut ga = aes::Block::from(perms_plain);
-        aes::cipher::BlockEncrypt::encrypt_block(&cipher, &mut ga);
+        aes::cipher::BlockCipherEncrypt::encrypt_block(&cipher, &mut ga);
         let perms_enc: [u8; 16] = ga.into();
 
         enc_dict.insert("U".to_string(), PdfObject::Str(u_entry));

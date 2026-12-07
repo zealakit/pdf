@@ -34,6 +34,41 @@ thread_local! {
     };
 }
 
+const DEFAULT_SHRINK_THRESHOLD_BYTES: usize = 4 * 1024 * 1024;
+
+pub fn shrink_last_output_to(threshold_bytes: usize) {
+    LAST_OUTPUT.with(|cell| {
+        let mut state = cell.borrow_mut();
+        if state.out_buf.capacity() > threshold_bytes {
+            state.out_buf = Vec::new();
+            state.header.out_ptr = 0;
+            state.header.out_len = 0;
+        }
+        if state.meta_buf.capacity() > threshold_bytes {
+            state.meta_buf = Vec::new();
+            state.header.meta_ptr = 0;
+            state.header.meta_len = 0;
+        }
+    });
+}
+
+pub fn last_output_capacities() -> (usize, usize) {
+    LAST_OUTPUT.with(|cell| {
+        let state = cell.borrow();
+        (state.out_buf.capacity(), state.meta_buf.capacity())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shrink_last_output(threshold_bytes: u32) {
+    let threshold = if threshold_bytes == 0 {
+        DEFAULT_SHRINK_THRESHOLD_BYTES
+    } else {
+        threshold_bytes as usize
+    };
+    shrink_last_output_to(threshold);
+}
+
 #[no_mangle]
 pub extern "C" fn alloc_bytes(len: u32) -> *mut u8 {
     if len == 0 {
@@ -86,7 +121,11 @@ pub fn write_err(err: &PdfWasmError) -> u32 {
     });
     LAST_OUTPUT.with(|cell| {
         let mut state = cell.borrow_mut();
-        state.out_buf.clear();
+        if state.out_buf.capacity() > DEFAULT_SHRINK_THRESHOLD_BYTES {
+            state.out_buf = Vec::new();
+        } else {
+            state.out_buf.clear();
+        }
         state.meta_buf = meta;
         state.header = ResultHeader {
             status: 1,

@@ -8,7 +8,9 @@ import {
   onMounted,
   provide,
   ref,
+  watch,
   type InjectionKey,
+  type PropType,
   type VNode,
 } from "vue";
 import { PdfError } from "@zealakit/pdf";
@@ -67,19 +69,32 @@ export const PdfRoot = defineComponent({
     pageCount: { type: Number, default: 0 },
     initialPage: { type: Number, default: 0 },
     initialZoom: { type: Number, default: 1 },
+    controller: {
+      type: Object as PropType<PdfViewerController>,
+      default: undefined,
+    },
   },
   setup(props, { slots, attrs }) {
     const rootEl = ref<HTMLElement | null>(null);
-    const controller = createPdfViewerController({
-      pageCount: props.pageCount,
-      initialPage: props.initialPage,
-      initialZoom: props.initialZoom,
-    });
+    const controller =
+      props.controller ??
+      createPdfViewerController({
+        pageCount: props.pageCount,
+        initialPage: props.initialPage,
+        initialZoom: props.initialZoom,
+      });
     const snap = ref(controller.store.getSnapshot());
     let unbind: (() => void) | null = null;
     const unsub = controller.store.subscribe(() => {
       snap.value = controller.store.getSnapshot();
     });
+
+    watch(
+      () => props.pageCount,
+      (nextCount) => {
+        controller.setPageCount(nextCount);
+      },
+    );
 
     onMounted(() => {
       if (rootEl.value !== null) unbind = controller.bindRegion(rootEl.value);
@@ -87,7 +102,9 @@ export const PdfRoot = defineComponent({
     onBeforeUnmount(() => {
       unsub();
       unbind?.();
-      controller.destroy();
+      if (props.controller === undefined) {
+        controller.destroy();
+      }
     });
 
     provide(PDF_CTX_KEY, { controller });
@@ -120,9 +137,13 @@ export const PdfViewport = defineComponent({
     const { controller } = usePdfVueCtx();
     const zoom = ref(controller.store.getSnapshot().zoom);
     const unsub = controller.store.subscribe(() => {
-      zoom.value = controller.store.getSnapshot().zoom;
+      const nextZoom = controller.store.getSnapshot().zoom;
+      if (zoom.value !== nextZoom) {
+        zoom.value = nextZoom;
+      }
     });
     onBeforeUnmount(unsub);
+    const userOnScroll = attrs["onScroll"] as ((e: Event) => void) | undefined;
     return () =>
       renderAsChild(
         props.asChild,
@@ -131,6 +152,13 @@ export const PdfViewport = defineComponent({
           ...attrs,
           "data-slot": "pdf-viewport",
           "data-zoom": String(zoom.value),
+          onScroll: (e: Event) => {
+            const el = e.currentTarget as HTMLElement | null;
+            if (el !== null) {
+              controller.setScrollViewport(el.scrollTop, el.clientHeight);
+            }
+            userOnScroll?.(e);
+          },
         },
         slots.default,
       );
@@ -144,6 +172,18 @@ export const PdfPage = defineComponent({
     asChild: { type: Boolean, default: false },
   },
   setup(props, { slots, attrs }) {
+    const { controller } = usePdfVueCtx();
+    const isActive = ref(
+      controller.store.getSnapshot().currentPage === props.pageIndex,
+    );
+    const unsub = controller.store.subscribe(() => {
+      const nextActive =
+        controller.store.getSnapshot().currentPage === props.pageIndex;
+      if (isActive.value !== nextActive) {
+        isActive.value = nextActive;
+      }
+    });
+    onBeforeUnmount(unsub);
     return () =>
       renderAsChild(
         props.asChild,
@@ -152,6 +192,7 @@ export const PdfPage = defineComponent({
           ...attrs,
           "data-slot": "pdf-page",
           "data-page-index": String(props.pageIndex),
+          "data-active": isActive.value ? "true" : "false",
         },
         slots.default,
       );

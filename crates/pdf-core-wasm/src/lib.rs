@@ -37,7 +37,9 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::json;
 
-pub use pdf_common::wasm_abi::{alloc_bytes, dealloc_bytes, result_header_ptr};
+pub use pdf_common::wasm_abi::{
+    alloc_bytes, dealloc_bytes, result_header_ptr, shrink_last_output,
+};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -261,26 +263,7 @@ pub extern "C" fn pdf_merge(
         Ok(o) => o,
         Err(e) => return write_err(&e),
     };
-    let mut contexts_res = Vec::with_capacity(handle_ids.len());
-    // Collect merged bytes inside nested handle access
-    fn run_merge(
-        ids: &[u32],
-        acc: &mut Vec<*const store::PdfDocContext>,
-        opts: &manipulate::MergeOpts,
-    ) -> Result<Vec<u8>, PdfWasmError> {
-        if let Some((&first, rest)) = ids.split_first() {
-            store::with_handle(first, |ctx| {
-                acc.push(ctx as *const store::PdfDocContext);
-                run_merge(rest, acc, opts)
-            })
-        } else {
-            // SAFETY: Each `PdfDocContext` pointer is borrowed for the duration of its enclosing `with_handle` RefCell borrow on this single thread.
-            let refs: Vec<&store::PdfDocContext> =
-                acc.iter().map(|&p| unsafe { &*p }).collect();
-            manipulate::merge_pdfs(&refs, opts)
-        }
-    }
-    match run_merge(&handle_ids, &mut contexts_res, &opts) {
+    match store::with_handles(&handle_ids, |refs| manipulate::merge_pdfs(refs, &opts)) {
         Ok(bytes) => write_ok(bytes, b"{}".to_vec()),
         Err(e) => write_err(&e),
     }

@@ -5,6 +5,27 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+const installedTargets = spawnSync(
+  "rustup",
+  ["target", "list", "--installed"],
+  {
+    encoding: "utf8",
+  },
+);
+if (installedTargets.status === 0) {
+  const targets = installedTargets.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!targets.includes("wasm32-unknown-unknown")) {
+    console.error(
+      "build-wasm: missing Rust target 'wasm32-unknown-unknown'. Install it with: rustup target add wasm32-unknown-unknown",
+    );
+    process.exit(1);
+  }
+}
+
 const CRATES = [
   {
     pkg: "zealakit-pdf-core",

@@ -38,3 +38,18 @@ fn affine_roundtrips_within_epsilon_across_all_rotations_ec_pdf_19() {
         assert!((back.y - pt.y).abs() < 1e-6);
     }
 }
+
+#[test]
+fn shrink_last_output_releases_buffers_above_threshold_perf_wasm_01() {
+    use pdf_common::wasm_abi::{last_output_capacities, shrink_last_output, write_ok};
+
+    let big = vec![0xABu8; 5 * 1024 * 1024];
+    write_ok(big, b"{}".to_vec());
+    let (out_cap_before, _) = last_output_capacities();
+    assert!(out_cap_before >= 5 * 1024 * 1024);
+
+    shrink_last_output(4 * 1024 * 1024);
+    let (out_cap_after, meta_cap_after) = last_output_capacities();
+    assert_eq!(out_cap_after, 0);
+    assert!(meta_cap_after <= 4 * 1024 * 1024);
+}

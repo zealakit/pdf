@@ -3,7 +3,7 @@
 ![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
 高性能、零外部运行时依赖的 Rust/WebAssembly PDF 工具集，原生支持 **浏览器、Node.js (`>=20`)、Bun、Edge** 与 **AI Agents**，并提供面向 **React、Vue 3、Svelte 5 和 Vanilla DOM** 的无样式只读 UI 适配器。
 
-- **版本：** `1.0.0-beta.1`
+- **版本：** `1.0.0-beta.2`
 - **许可证：** MIT (`nqhed - Huy Ed. Nguyen`)
 - **语言：** [English](./README.md) | [Tiếng Việt](./README_VI.md) | 中文
 

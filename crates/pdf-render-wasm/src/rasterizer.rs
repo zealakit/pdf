@@ -461,7 +461,7 @@ fn decode_image_xobject(
     });
 
     if filter_name == Some("DCTDecode") {
-        let mut decoder = JpegDecoder::new(raw_data);
+        let mut decoder = JpegDecoder::new(zune_jpeg::zune_core::bytestream::ZCursor::new(raw_data));
         if let Ok(pixels) = decoder.decode() {
             if let Some(info) = decoder.info() {
                 let iw = u32::from(info.width);

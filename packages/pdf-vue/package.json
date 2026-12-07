@@ -1,6 +1,6 @@
 {
   "name": "@zealakit/pdf-vue",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "private": false,
   "type": "module",
   "sideEffects": false,
@@ -76,17 +76,17 @@
   },
   "dependencies": {},
   "peerDependencies": {
-    "@zealakit/pdf": "^1.0.0-beta.1",
-    "@zealakit/ui-engine": "^1.0.0-beta.1",
+    "@zealakit/pdf": "^1.0.0-beta.2",
+    "@zealakit/ui-engine": "^1.0.0-beta.2",
     "vue": ">=3.4 <4"
   },
   "devDependencies": {
     "@zealakit/pdf": "workspace:*",
     "@zealakit/pdf-conformance": "workspace:*",
     "@zealakit/pdf-ui-core": "workspace:*",
-    "@zealakit/ui-engine": "^1.0.0-beta.1",
+    "@zealakit/ui-engine": "^1.0.0-beta.2",
     "happy-dom": "^21.0.4",
-    "vue": "^3.5.13"
+    "vue": "^3.5.47"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json && node ../../scripts/vendor-core.mjs packages/pdf-vue",

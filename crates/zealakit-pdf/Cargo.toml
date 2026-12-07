@@ -19,6 +19,6 @@ core = ["dep:zealakit-pdf-core"]
 render = ["core", "dep:zealakit-pdf-render"]
 
 [dependencies]
-zealakit-pdf-common = { version = "1.0.0-beta.1", path = "../pdf-common" }
-zealakit-pdf-core = { version = "1.0.0-beta.1", path = "../pdf-core-wasm", optional = true }
-zealakit-pdf-render = { version = "1.0.0-beta.1", path = "../pdf-render-wasm", optional = true }
+zealakit-pdf-common = { version = "1.0.0-beta.2", path = "../pdf-common" }
+zealakit-pdf-core = { version = "1.0.0-beta.2", path = "../pdf-core-wasm", optional = true }
+zealakit-pdf-render = { version = "1.0.0-beta.2", path = "../pdf-render-wasm", optional = true }

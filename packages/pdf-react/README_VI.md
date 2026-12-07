@@ -3,7 +3,7 @@
 ![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
 Bộ component React headless chỉ-xem (**9 subpath tối ưu tree-shaking**, hỗ trợ `asChild`, không kèm CSS mặc định) cho `@zealakit/pdf`.
 
-- **Phiên bản:** `1.0.0-beta.1`
+- **Phiên bản:** `1.0.0-beta.2`
 - **Giấy phép:** MIT (`nqhed - Huy Ed. Nguyen`)
 - **Ngôn ngữ:** [English](./README.md) | Tiếng Việt | [中文](./README_CN.md)
 

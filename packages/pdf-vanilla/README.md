@@ -3,7 +3,7 @@
 ![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
 Zero-style, view-only programmatic Vanilla DOM adapter (**9 tree-shakeable subpaths**) for `@zealakit/pdf`.
 
-- **Version:** `1.0.0-beta.1`
+- **Version:** `1.0.0-beta.2`
 - **License:** MIT (`nqhed - Huy Ed. Nguyen`)
 - **Languages:** English | [Tiếng Việt](./README_VI.md) | [中文](./README_CN.md)
 

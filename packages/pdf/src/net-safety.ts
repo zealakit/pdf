@@ -1,5 +1,8 @@
 export function isBlockedPrivateHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const lower = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
   if (
     lower === "localhost" ||
     lower.endsWith(".localhost") ||
@@ -46,8 +49,116 @@ export function isBlockedPrivateHost(hostname: string): boolean {
   if (a === 172 && b >= 16 && b <= 31) {
     return true;
   }
+  if (a === 100 && b >= 64 && b <= 127) {
+    return true;
+  }
   if (a === 192 && b === 168) {
     return true;
   }
   return false;
+}
+
+export const DEFAULT_MAX_FETCH_BYTES = 4_194_304;
+
+export async function fetchSafeBytes(
+  initialUrl: string,
+  options?: {
+    readonly signal?: AbortSignal | undefined;
+    readonly maxBytes?: number | undefined;
+    readonly maxRedirects?: number | undefined;
+  },
+): Promise<Uint8Array> {
+  if (typeof fetch !== "function") {
+    throw new Error("fetch_unavailable");
+  }
+  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_FETCH_BYTES;
+  const maxRedirects = options?.maxRedirects ?? 5;
+  let currentUrlStr = initialUrl;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const parsed = new URL(currentUrlStr);
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      isBlockedPrivateHost(parsed.hostname)
+    ) {
+      throw new Error("blocked_url");
+    }
+
+    const resp = await fetch(parsed.href, {
+      redirect: "manual",
+      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+    });
+
+    if (resp.status >= 300 && resp.status < 400) {
+      await resp.body?.cancel().catch(() => undefined);
+      const location = resp.headers.get("location");
+      if (location === null || location === "") {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const nextUrl = new URL(location, parsed.href);
+      if (
+        (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") ||
+        isBlockedPrivateHost(nextUrl.hostname)
+      ) {
+        throw new Error("blocked_redirect_target");
+      }
+      if (hop === maxRedirects) {
+        throw new Error("too_many_redirects");
+      }
+      currentUrlStr = nextUrl.href;
+      continue;
+    }
+
+    if (!resp.ok) {
+      await resp.body?.cancel().catch(() => undefined);
+      throw new Error(`HTTP ${resp.status}`);
+    }
+
+    const contentLength = resp.headers.get("content-length");
+    if (contentLength !== null) {
+      const declared = Number(contentLength);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        await resp.body?.cancel().catch(() => undefined);
+        throw new Error("asset_too_large");
+      }
+    }
+
+    if (resp.body !== null) {
+      const reader = resp.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          total += value.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            throw new Error("asset_too_large");
+          }
+          chunks.push(value);
+        }
+      } catch (err) {
+        await reader.cancel().catch(() => undefined);
+        throw err;
+      }
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        out.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return out;
+    }
+
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    if (buf.byteLength > maxBytes) {
+      throw new Error("asset_too_large");
+    }
+    return buf;
+  }
+
+  throw new Error("too_many_redirects");
 }

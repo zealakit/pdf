@@ -3,7 +3,7 @@
 ![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
 零外部运行时依赖的 Rust/Wasm PDF 核心库，支持解析、文本/表格提取、往返编辑、表单填充、智能分页生成、PAdES 签名、PDF/A-2b 转换、页面渲染及 22 个 AI `/tools`，适用于浏览器、Node.js（`>=20`）、Bun 与 Edge。
 
-- **版本：** `1.0.0-beta.1`
+- **版本：** `1.0.0-beta.2`
 - **许可证：** MIT (`nqhed - Huy Ed. Nguyen`)
 - **语言：** [English](./README.md) | [Tiếng Việt](./README_VI.md) | 中文
 

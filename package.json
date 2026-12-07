@@ -1,6 +1,6 @@
 {
   "name": "@zealakit/pdf-monorepo",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "private": true,
   "description": "High-performance Rust/Wasm PDF core engine, rasterizer, and modular headless UI adapters.",
   "author": "nqhed - Huy Ed. Nguyen",
@@ -62,13 +62,13 @@
     "monitor": "node --strip-types monitor/server.ts"
   },
   "devDependencies": {
-    "@types/node": "^24.19.0",
-    "@zealakit/ui-engine": "^1.0.0-beta.1",
-    "esbuild": "^0.25.0",
+    "@types/node": "^26.6.11",
+    "@zealakit/ui-engine": "^1.0.0-beta.2",
+    "esbuild": "^0.28.2",
     "happy-dom": "^21.0.4",
-    "oxfmt": "0.79.0",
-    "oxlint": "1.94.0",
-    "playwright": "^1.50.0",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "playwright": "^1.65.2",
     "typescript": "^6.0.3"
   },
   "keywords": [

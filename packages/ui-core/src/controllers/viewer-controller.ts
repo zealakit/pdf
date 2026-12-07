@@ -42,6 +42,7 @@ export type PdfViewerController = {
     pageHeights?: readonly number[],
     outline?: readonly PdfOutlineNode[],
   ) => void;
+  readonly setPageCount: (pageCount: number) => void;
   readonly goToPage: (pageIndex: number) => void;
   readonly setZoom: (zoom: number, mode?: PdfZoomMode) => void;
   readonly setScrollViewport: (
@@ -63,12 +64,24 @@ function clampZoom(z: number): number {
   return Math.min(4, Math.max(0.25, Math.round(z * 100) / 100));
 }
 
+function scaleHeights(
+  baseHeights: readonly number[],
+  zoom: number,
+): readonly number[] {
+  if (zoom === 1) {
+    return baseHeights;
+  }
+  return baseHeights.map((h) => Math.max(1, Math.round(h * zoom)));
+}
+
 export function createPdfViewerController(
   options?: PdfViewerControllerOptions,
 ): PdfViewerController {
   const pageCount = Math.max(0, options?.pageCount ?? 0);
-  const heights =
+  const initialZoom = clampZoom(options?.initialZoom ?? 1);
+  let basePageHeights: readonly number[] =
     options?.pageHeights ?? Array.from({ length: pageCount }, () => 800);
+  const heights = scaleHeights(basePageHeights, initialZoom);
   const initialPage =
     pageCount > 0
       ? Math.min(pageCount - 1, Math.max(0, options?.initialPage ?? 0))
@@ -77,7 +90,7 @@ export function createPdfViewerController(
     status: pageCount > 0 ? "ready" : "idle",
     pageCount,
     currentPage: initialPage,
-    zoom: clampZoom(options?.initialZoom ?? 1),
+    zoom: initialZoom,
     zoomMode: "custom",
     scrollTop: 0,
     viewportHeight: 800,
@@ -114,11 +127,23 @@ export function createPdfViewerController(
 
   const setZoom = (zoom: number, mode: PdfZoomMode = "custom"): void => {
     const nextZoom = clampZoom(zoom);
-    store.setState((s) => ({
-      ...s,
-      zoom: nextZoom,
-      zoomMode: mode,
-    }));
+    store.setState((s) => {
+      if (s.zoom === nextZoom && s.zoomMode === mode) {
+        return s;
+      }
+      const nextHeights = scaleHeights(basePageHeights, nextZoom);
+      return {
+        ...s,
+        zoom: nextZoom,
+        zoomMode: mode,
+        pageHeights: nextHeights,
+        visibleRange: computeVirtualWindow(
+          nextHeights,
+          s.scrollTop,
+          s.viewportHeight,
+        ),
+      };
+    });
   };
 
   return {
@@ -152,16 +177,52 @@ export function createPdfViewerController(
       };
     },
     setDocumentInfo(count, nextHeights, outline) {
-      const h = nextHeights ?? Array.from({ length: count }, () => 800);
-      store.setState((s) => ({
-        ...s,
-        status: count > 0 ? "ready" : "idle",
-        pageCount: count,
-        currentPage: 0,
-        pageHeights: h,
-        visibleRange: computeVirtualWindow(h, 0, s.viewportHeight),
-        outline: outline ?? s.outline,
-      }));
+      const normalizedCount = Math.max(0, count);
+      basePageHeights =
+        nextHeights ?? Array.from({ length: normalizedCount }, () => 800);
+      store.setState((s) => {
+        const scaled = scaleHeights(basePageHeights, s.zoom);
+        return {
+          ...s,
+          status: normalizedCount > 0 ? "ready" : "idle",
+          pageCount: normalizedCount,
+          currentPage: 0,
+          pageHeights: scaled,
+          visibleRange: computeVirtualWindow(scaled, 0, s.viewportHeight),
+          outline: outline ?? s.outline,
+        };
+      });
+    },
+    setPageCount(count) {
+      const normalizedCount = Math.max(0, count);
+      store.setState((s) => {
+        if (s.pageCount === normalizedCount) {
+          return s;
+        }
+        if (basePageHeights.length !== normalizedCount) {
+          basePageHeights = Array.from(
+            { length: normalizedCount },
+            (_, i) => basePageHeights[i] ?? 800,
+          );
+        }
+        const scaled = scaleHeights(basePageHeights, s.zoom);
+        const currentPage =
+          normalizedCount > 0
+            ? Math.min(normalizedCount - 1, s.currentPage)
+            : 0;
+        return {
+          ...s,
+          status: normalizedCount > 0 ? "ready" : "idle",
+          pageCount: normalizedCount,
+          currentPage,
+          pageHeights: scaled,
+          visibleRange: computeVirtualWindow(
+            scaled,
+            s.scrollTop,
+            s.viewportHeight,
+          ),
+        };
+      });
     },
     goToPage,
     setZoom,

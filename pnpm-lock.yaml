@@ -170,8 +170,8 @@ importers:
         specifier: ^26.6.11
         version: 26.6.11
       '@zealakit/ui-engine':
-        specifier: ^1.0.0-beta.1
-        version: 1.0.0-beta.1
+        specifier: ^1.0.0-beta.2
+        version: 1.0.0-beta.2
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
@@ -326,8 +326,8 @@ importers:
         specifier: workspace:*
         version: link:../ui-core
       '@zealakit/ui-engine':
-        specifier: ^1.0.0-beta.1
-        version: 1.0.0-beta.1
+        specifier: ^1.0.0-beta.2
+        version: 1.0.0-beta.2
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -353,8 +353,8 @@ importers:
         specifier: workspace:*
         version: link:../ui-core
       '@zealakit/ui-engine':
-        specifier: ^1.0.0-beta.1
-        version: 1.0.0-beta.1
+        specifier: ^1.0.0-beta.2
+        version: 1.0.0-beta.2
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -377,8 +377,8 @@ importers:
         specifier: workspace:*
         version: link:../ui-core
       '@zealakit/ui-engine':
-        specifier: ^1.0.0-beta.1
-        version: 1.0.0-beta.1
+        specifier: ^1.0.0-beta.2
+        version: 1.0.0-beta.2
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -395,8 +395,8 @@ importers:
         specifier: workspace:*
         version: link:../ui-core
       '@zealakit/ui-engine':
-        specifier: ^1.0.0-beta.1
-        version: 1.0.0-beta.1
+        specifier: ^1.0.0-beta.2
+        version: 1.0.0-beta.2
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -410,8 +410,8 @@ importers:
         specifier: workspace:*
         version: link:../pdf
       '@zealakit/ui-engine':
-        specifier: ^1.0.0-beta.1
-        version: 1.0.0-beta.1
+        specifier: ^1.0.0-beta.2
+        version: 1.0.0-beta.2
     devDependencies:
       happy-dom:
         specifier: ^21.0.4
@@ -1537,8 +1537,8 @@ packages:
   '@vue/shared@3.5.47':
     resolution: {integrity: sha512-MrIBiAoWPEs9NBg2ZElTghaUMDfpVL+Zbogw31saY9vmHXShBncOAUzuYkAVASRWB3AsDhgCcn8L9LDG7Lez2Q==}
 
-  '@zealakit/ui-engine@1.0.0-beta.1':
-    resolution: {integrity: sha512-kKLZBNOkpk6ikjDwsSP9eBTmINU/AjDZopuz0C66jlKdjWisCcVcRfL1UCrWQWK9dJ/Jup2/FiD5MUufB4f3ag==}
+  '@zealakit/ui-engine@1.0.0-beta.2':
+    resolution: {integrity: sha512-wzl4rPb+FB+JDR4VoF9Eijx1HvpQZyqNjeenj20HSd6aU0rYS1KzQajKsHwAw4GLq6LdVRDBGV+x4a7+LUdAIQ==}
     engines: {node: '>=20'}
 
   acorn@8.19.0:
@@ -2821,7 +2821,7 @@ snapshots:
 
   '@vue/shared@3.5.47': {}
 
-  '@zealakit/ui-engine@1.0.0-beta.1': {}
+  '@zealakit/ui-engine@1.0.0-beta.2': {}
 
   acorn@8.19.0: {}
 

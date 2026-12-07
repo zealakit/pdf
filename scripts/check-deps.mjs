@@ -29,9 +29,9 @@ if (existsSync(packagesDir)) {
         failures.push(`${dirName}: dependencies must be {}`);
       if (pkg.peerDependencies?.["@zealakit/pdf"] !== "^1.0.0-beta.2")
         failures.push(`${dirName}: missing @zealakit/pdf ^1.0.0-beta.2 peer`);
-      if (pkg.peerDependencies?.["@zealakit/ui-engine"] !== "^1.0.0-beta.1")
+      if (pkg.peerDependencies?.["@zealakit/ui-engine"] !== "^1.0.0-beta.2")
         failures.push(
-          `${dirName}: missing @zealakit/ui-engine ^1.0.0-beta.1 peer`,
+          `${dirName}: missing @zealakit/ui-engine ^1.0.0-beta.2 peer`,
         );
     }
   }

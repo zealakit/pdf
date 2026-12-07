@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@zealakit/pdf": "workspace:*",
-    "@zealakit/ui-engine": "^1.0.0-beta.1"
+    "@zealakit/ui-engine": "^1.0.0-beta.2"
   },
   "devDependencies": {
     "happy-dom": "^21.0.4"

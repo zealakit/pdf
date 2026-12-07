@@ -15,8 +15,8 @@ const CRATE_ORDER = [
 
 const failures = [];
 const rootCargo = readFileSync(path.join(root, "Cargo.toml"), "utf8");
-if (!/version\s*=\s*"1\.0\.0-beta\.1"/.test(rootCargo)) {
-  failures.push("root Cargo.toml version must be pinned to 1.0.0-beta.1");
+if (!/version\s*=\s*"1\.0\.0-beta\.2"/.test(rootCargo)) {
+  failures.push("root Cargo.toml version must be pinned to 1.0.0-beta.2");
 }
 
 for (const crate of CRATE_ORDER) {
@@ -50,10 +50,10 @@ for (const crate of CRATE_ORDER) {
   for (const line of toml.split("\n")) {
     if (
       line.includes('path = "../') &&
-      !line.includes('version = "1.0.0-beta.1"')
+      !line.includes('version = "1.0.0-beta.2"')
     ) {
       failures.push(
-        `${crate.name}: path dependency missing explicit version = "1.0.0-beta.1": ${line.trim()}`,
+        `${crate.name}: path dependency missing explicit version = "1.0.0-beta.2": ${line.trim()}`,
       );
     }
   }

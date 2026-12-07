@@ -1,8 +1,8 @@
 use std::io::Write;
 
-use aes::cipher::{BlockEncrypt, KeyInit};
+use aes::cipher::{BlockCipherEncrypt, KeyInit};
 use aes::{Aes128, Aes256};
-use cbc::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
+use cbc::cipher::{block_padding::Pkcs7, BlockModeEncrypt, KeyIvInit};
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use md5::{Digest as Md5Digest, Md5};
@@ -302,7 +302,7 @@ fn authenticates_rc4_aes128_and_aes256_r6_and_enforces_permissions() {
     buf[..pt.len()].copy_from_slice(pt);
     let enc = cbc::Encryptor::<Aes128>::new_from_slices(&obj_key[..16], &iv)
         .expect("aes128")
-        .encrypt_padded_mut::<Pkcs7>(&mut buf, pt.len())
+        .encrypt_padded::<Pkcs7>(&mut buf, pt.len())
         .expect("pad");
     let mut enc_title = iv.to_vec();
     enc_title.extend_from_slice(enc);

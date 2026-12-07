@@ -3,7 +3,6 @@
 import {
   useEffect,
   useMemo,
-  useRef,
   useState,
   useSyncExternalStore,
   type HTMLAttributes,
@@ -37,15 +36,14 @@ export function PdfRoot({
   ...rest
 }: PdfRootProps) {
   const [rootEl, setRootEl] = useState<HTMLElement | null>(null);
-  const internalControllerRef = useRef<PdfViewerController | null>(null);
-  if (externalController === undefined && internalControllerRef.current === null) {
-    internalControllerRef.current = createPdfViewerController({
+  const [internalController] = useState<PdfViewerController>(() =>
+    createPdfViewerController({
       pageCount,
       initialPage,
       initialZoom,
-    });
-  }
-  const controller = externalController ?? internalControllerRef.current!;
+    }),
+  );
+  const controller = externalController ?? internalController;
 
   useEffect(() => {
     if (pageCount !== undefined) {
@@ -77,11 +75,10 @@ export function PdfRoot({
   useEffect(() => {
     return () => {
       if (externalController === undefined) {
-        internalControllerRef.current?.destroy();
-        internalControllerRef.current = null;
+        internalController.destroy();
       }
     };
-  }, [externalController]);
+  }, [externalController, internalController]);
 
   const ctx = useMemo(
     () => ({ controller, getRootElement: () => rootEl }),

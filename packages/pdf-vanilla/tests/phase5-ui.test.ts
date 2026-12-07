@@ -75,9 +75,15 @@ describe("@zealakit/pdf-vanilla Phase 5 ./diff & ./layers", () => {
     assert.equal(viewer.controller.store.getSnapshot().zoom, 1.5);
     assert.equal(page0.getAttribute("data-active"), "true");
 
-    Object.defineProperty(viewport, "scrollTop", { value: 15_000, configurable: true });
-    Object.defineProperty(viewport, "clientHeight", { value: 800, configurable: true });
-    viewport.dispatchEvent(new Event("scroll"));
+    Object.defineProperty(viewport, "scrollTop", {
+      value: 15_000,
+      configurable: true,
+    });
+    Object.defineProperty(viewport, "clientHeight", {
+      value: 800,
+      configurable: true,
+    });
+    viewport.dispatchEvent(new window.Event("scroll"));
     assert.equal(viewer.controller.store.getSnapshot().scrollTop, 15_000);
     viewer.destroy();
   });

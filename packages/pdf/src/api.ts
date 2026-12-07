@@ -677,7 +677,7 @@ export async function insertBlankPages(
     if (!Number.isInteger(afterPageIndex) || afterPageIndex < 0) {
       throw new PdfError(
         "PDF3001_PAGE_OUT_OF_RANGE",
-        "document",
+        "manipulate",
         `Page index ${afterPageIndex} is out of range.`,
         true,
         { pageIndex: afterPageIndex },

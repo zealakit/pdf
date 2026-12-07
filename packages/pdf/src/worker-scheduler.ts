@@ -65,6 +65,9 @@ function getTransferList(op: string, payload: unknown): ArrayBuffer[] {
   return [];
 }
 
+const queue: QueuedJob[] = [];
+const handleWorkerMap = new Map<number, number>();
+
 function scheduleIdleTermination(): void {
   clearIdleTimer();
   const timeoutMs = runtimeConfig.idleTimeoutMs;
@@ -81,11 +84,19 @@ function scheduleIdleTermination(): void {
   }
   idleTimer = setTimeout(() => {
     idleTimer = null;
-    if (totalInflight === 0 && handleWorkerMap.size === 0 && queue.length === 0) {
+    if (
+      totalInflight === 0 &&
+      handleWorkerMap.size === 0 &&
+      queue.length === 0
+    ) {
       void disposePdfWorkers();
     }
   }, timeoutMs);
-  if (typeof idleTimer === "object" && idleTimer !== null && "unref" in idleTimer) {
+  if (
+    typeof idleTimer === "object" &&
+    idleTimer !== null &&
+    "unref" in idleTimer
+  ) {
     (idleTimer as { readonly unref: () => void }).unref();
   }
 }
@@ -363,10 +374,8 @@ async function getOrCreateDedicatedWorker(): Promise<PooledWorker | null> {
 
 let nextJobId = 1;
 let nextSeq = 1;
-const queue: QueuedJob[] = [];
 const disposedHandles = new Set<number>();
 const trappedHandles = new Set<number>();
-const handleWorkerMap = new Map<number, number>();
 const handleBytesMap = new Map<number, Uint8Array>();
 let activeCount = 0;
 

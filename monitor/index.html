@@ -1,33 +1,1326 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Zealakit PDF Dependency Monitor</title>
-  </head>
-  <body>
-    <main>
-      <h1>Zealakit PDF — Dependency Monitor</h1>
-      <p id="status">Loading workspace manifests...</p>
-      <div id="manifests"></div>
-    </main>
-    <script type="module">
-      const statusEl = document.getElementById("status");
-      const container = document.getElementById("manifests");
-      const res = await fetch("/api/manifests");
-      const data = await res.json();
-      if (statusEl) statusEl.textContent = `Loaded ${data.manifests.length} manifest(s).`;
-      if (container) {
-        for (const m of data.manifests) {
-          const section = document.createElement("section");
-          const h2 = document.createElement("h2");
-          h2.textContent = `${m.name} (${m.version})`;
-          const pre = document.createElement("pre");
-          pre.textContent = JSON.stringify(m, null, 2);
-          section.append(h2, pre);
-          container.appendChild(section);
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"
+    />
+    <style>
+      :root {
+        --pico-font-size: 14px;
+        --pico-line-height: 1.4;
+        --pico-spacing: 0.75rem;
+        --pico-form-element-spacing-vertical: 0.4rem;
+        --pico-form-element-spacing-horizontal: 0.75rem;
+        --pico-border-radius: 8px;
+        --font-xs: 12px;
+        --font-sm: 13px;
+        --font-base: 14px;
+        --font-md: 16px;
+        --font-lg: 18px;
+        --font-title: 24px;
+        --ok: #1f9d55;
+        --warn: #b7791f;
+        --danger: #c53030;
+        --muted: #9aa4b2;
+        --surface: #161b22;
+        --panel: #0d1117;
+        --line: #30363d;
+        --text: #e6edf3;
+      }
+
+      body {
+        min-height: 100vh;
+        color: var(--text);
+        background: #0b0f14;
+        font-size: var(--font-base);
+        padding-block: 1rem 2rem;
+      }
+
+      main.container {
+        max-width: 1920px;
+        padding-inline: 32px;
+      }
+
+      .monitor-header {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.85rem;
+        justify-content: space-between;
+        align-items: flex-start;
+        margin-bottom: 1rem;
+      }
+
+      .monitor-header h1 {
+        margin: 0 0 0.35rem;
+        font-size: var(--font-title);
+        line-height: 1.2;
+      }
+
+      .monitor-header p {
+        margin: 0;
+        color: var(--muted);
+        font-size: var(--font-sm);
+      }
+
+      .monitor-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+      }
+
+      .monitor-actions button {
+        margin: 0;
+        width: auto;
+        font-size: var(--font-sm);
+        padding: 0.4rem 0.8rem;
+      }
+
+      .monitor-stats {
+        display: grid;
+        gap: 0.65rem;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        margin-bottom: 0.9rem;
+      }
+
+      .monitor-stat {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 0.65rem 0.8rem;
+      }
+
+      .monitor-stat span {
+        display: block;
+        color: var(--muted);
+        font-size: var(--font-xs);
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .monitor-stat strong {
+        display: block;
+        margin-top: 0.25rem;
+        font-size: var(--font-lg);
+      }
+
+      .monitor-filters {
+        display: grid;
+        gap: 0.75rem;
+        grid-template-columns: 1fr 1.2fr 1.4fr auto;
+        align-items: end;
+        margin-bottom: 1rem;
+      }
+
+      .monitor-filters label {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+        margin: 0;
+        font-size: var(--font-xs);
+        color: var(--muted);
+      }
+
+      .monitor-filters select,
+      .monitor-filters input,
+      .monitor-filters button {
+        margin: 0;
+        font-size: var(--font-base);
+        min-height: 2.5rem;
+      }
+
+      .monitor-filters select {
+        padding-block: 0.5rem;
+      }
+
+      .dep-name {
+        font-size: var(--font-md);
+        font-weight: 600;
+        line-height: 1.3;
+      }
+
+      .monitor-checkbox {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 0.45rem;
+        min-height: 2.4rem;
+        font-size: var(--font-sm);
+        color: var(--text);
+        margin: 0;
+      }
+
+      .package-card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        margin-bottom: 0.85rem;
+        overflow: hidden;
+      }
+
+      .package-card-header {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.75rem;
+        align-items: flex-start;
+        padding: 0.75rem 0.9rem;
+        background: var(--surface);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .package-card-header h2 {
+        margin: 0;
+        font-size: var(--font-md);
+        font-weight: 600;
+        line-height: 1.3;
+      }
+
+      .package-card-header .meta {
+        margin-top: 0.2rem;
+        color: var(--muted);
+        font-size: var(--font-xs);
+      }
+
+      .package-card-header .counts {
+        color: var(--muted);
+        font-weight: 500;
+        font-size: var(--font-xs);
+        white-space: nowrap;
+      }
+
+      .package-card-body {
+        padding: 0;
+      }
+
+      .package-cards {
+        display: grid;
+        gap: 0.85rem;
+      }
+
+      .monitor-table-wrap {
+        overflow-x: auto;
+      }
+
+      .monitor-table {
+        font-size: var(--font-sm);
+        line-height: 1.35;
+        margin: 0;
+      }
+
+      .monitor-table th,
+      .monitor-table td {
+        padding: 0.45rem 0.55rem;
+        vertical-align: middle;
+        white-space: nowrap;
+      }
+
+      .monitor-table th {
+        font-size: var(--font-xs);
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .monitor-table th:last-child,
+      .monitor-table td:last-child {
+        text-align: right;
+      }
+
+      .row-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+      }
+
+      .monitor-table td:last-child .row-actions {
+        justify-content: flex-end;
+      }
+
+      .monitor-table code {
+        background: none;
+        padding: 0;
+        font-size: var(--font-sm);
+      }
+
+      .monitor-table small {
+        display: block;
+        margin-top: 0.15rem;
+        color: var(--muted);
+        font-size: var(--font-xs);
+      }
+
+      .badge {
+        display: inline-block;
+        border-radius: 999px;
+        font-size: var(--font-xs);
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        padding: 0.15rem 0.45rem;
+        text-transform: uppercase;
+      }
+
+      .badge-up-to-date {
+        color: var(--ok);
+        background: color-mix(in srgb, var(--ok) 16%, transparent);
+      }
+      .badge-patch-available,
+      .badge-minor-available {
+        color: var(--warn);
+        background: color-mix(in srgb, var(--warn) 18%, transparent);
+      }
+      .badge-major-available,
+      .badge-deprecated,
+      .badge-registry-check-failed {
+        color: var(--danger);
+        background: color-mix(in srgb, var(--danger) 16%, transparent);
+      }
+      .badge-skipped {
+        color: var(--muted);
+        background: color-mix(in srgb, var(--muted) 14%, transparent);
+      }
+
+      .local-label {
+        color: #a78bfa;
+        font-size: var(--font-xs);
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+
+      .row-actions select {
+        margin: 0;
+        min-width: 9.5rem;
+        min-height: 2.25rem;
+        font-size: var(--font-sm);
+        padding: 0.4rem 0.6rem;
+      }
+
+      .row-actions button {
+        margin: 0;
+        width: auto;
+        min-height: 2.25rem;
+        font-size: var(--font-sm);
+        padding: 0.35rem 0.65rem;
+        line-height: 1.2;
+      }
+
+      #monitor-message {
+        margin-bottom: 0.75rem;
+        font-size: var(--font-sm);
+      }
+
+      #monitor-message:empty {
+        display: none;
+      }
+
+      dialog article {
+        border: 1px solid var(--line);
+        background: #12161c;
+      }
+
+      #prompt-dialog article,
+      #batch-dialog article {
+        width: min(72rem, 94vw);
+        max-width: 72rem;
+      }
+
+      #prompt-text {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: var(--font-xs);
+        line-height: 1.4;
+        min-height: 18rem;
+        resize: vertical;
+      }
+
+      .batch-table {
+        font-size: var(--font-sm);
+        margin: 0;
+      }
+
+      .batch-table th,
+      .batch-table td {
+        padding: 0.4rem 0.45rem;
+        vertical-align: middle;
+      }
+
+      .batch-table select {
+        margin: 0;
+        min-height: 2.25rem;
+        font-size: var(--font-sm);
+        padding: 0.35rem 0.55rem;
+      }
+
+      .batch-table button {
+        margin: 0;
+        width: auto;
+        min-height: 2.25rem;
+        font-size: var(--font-sm);
+        padding: 0.3rem 0.55rem;
+      }
+
+      .empty {
+        color: var(--muted);
+        text-align: center;
+        padding: 1.25rem 0.75rem;
+        font-size: var(--font-base);
+      }
+
+      @media (max-width: 960px) {
+        .monitor-stats {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .monitor-filters {
+          grid-template-columns: 1fr 1fr;
         }
       }
+
+      @media (max-width: 640px) {
+        .monitor-stats,
+        .monitor-filters {
+          grid-template-columns: 1fr;
+        }
+        .monitor-actions {
+          width: 100%;
+        }
+        .monitor-actions button {
+          flex: 1;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="container">
+      <header class="monitor-header">
+        <div>
+          <h1>Zealakit PDF Dependency Monitor</h1>
+          <p>
+            Root + <code>packages/*</code> + <code>Cargo.toml</code> / <code>crates/*</code> ·
+            <code>examples/</code> excluded ·
+            <span id="last-check">No registry check yet</span>
+          </p>
+        </div>
+        <div class="monitor-actions">
+          <button id="refresh-btn" type="button">Refresh Data</button>
+          <button id="prompt-btn" class="contrast" type="button">Get AI Check Prompt</button>
+          <button id="upgrade-prompt-btn" class="contrast" type="button">
+            Get AI Upgrade Prompt
+          </button>
+          <button id="update-all-btn" class="secondary" type="button">
+            Update All Outdated
+          </button>
+        </div>
+      </header>
+
+      <div id="monitor-message" role="alert"></div>
+
+      <section class="monitor-stats" aria-label="Dependency summary">
+        <article class="monitor-stat">
+          <span>Total</span>
+          <strong id="stat-total">0</strong>
+        </article>
+        <article class="monitor-stat">
+          <span>Outdated</span>
+          <strong id="stat-outdated">0</strong>
+        </article>
+        <article class="monitor-stat">
+          <span>Up to date</span>
+          <strong id="stat-current">0</strong>
+        </article>
+        <article class="monitor-stat">
+          <span>Errors</span>
+          <strong id="stat-errors">0</strong>
+        </article>
+      </section>
+
+      <form class="monitor-filters" onsubmit="return false">
+        <label>
+          Ecosystem
+          <select id="filter-ecosystem">
+            <option value="all">All</option>
+          </select>
+        </label>
+        <label>
+          Package / workspace
+          <select id="filter-package">
+            <option value="all">All</option>
+          </select>
+        </label>
+        <label>
+          Search
+          <input id="filter-search" type="search" placeholder="dependency name" />
+        </label>
+        <label class="monitor-checkbox">
+          <input id="filter-outdated" type="checkbox" />
+          Only outdated
+        </label>
+      </form>
+
+      <div id="loading" class="empty">Loading dependencies…</div>
+      <div id="sections"></div>
+    </main>
+
+    <dialog id="confirm-dialog">
+      <article>
+        <header><h3 id="confirm-title" style="margin:0">Confirm update</h3></header>
+        <div id="confirm-body"></div>
+        <footer style="display:flex;gap:0.45rem;justify-content:flex-end">
+          <button id="confirm-cancel" class="secondary" type="button">Cancel</button>
+          <button id="confirm-ok" type="button">Confirm</button>
+        </footer>
+      </article>
+    </dialog>
+
+    <dialog id="batch-dialog">
+      <article>
+        <header>
+          <h3 style="margin:0">Review outdated updates</h3>
+        </header>
+        <p style="margin-top:0;color:var(--muted);font-size:0.84rem">
+          Conservative targets prefer patch/minor. Majors require explicit selection and confirmation.
+        </p>
+        <div class="monitor-table-wrap">
+          <table class="batch-table">
+            <thead>
+              <tr>
+                <th>Dependency</th>
+                <th>Location</th>
+                <th>Type</th>
+                <th>Current</th>
+                <th>Target</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="batch-body"></tbody>
+          </table>
+        </div>
+        <footer style="display:flex;gap:0.45rem;justify-content:flex-end;margin-top:0.75rem">
+          <button id="batch-cancel" class="secondary" type="button">Cancel</button>
+          <button id="batch-confirm" type="button">Apply updates</button>
+        </footer>
+      </article>
+    </dialog>
+
+    <dialog id="prompt-dialog">
+      <article>
+        <header><h3 id="prompt-title" style="margin:0">AI Check Prompt</h3></header>
+        <p id="prompt-note" style="margin-top:0;color:var(--muted);font-size:0.84rem">
+          Copy into your AI coding assistant. This does not update packages.
+          Scope: selected outdated rows, otherwise outdated rows in the current
+          filter view (includes each row’s selected target version).
+        </p>
+        <textarea id="prompt-text" readonly spellcheck="false"></textarea>
+        <footer style="display:flex;gap:0.45rem;justify-content:flex-end">
+          <button id="prompt-copy" type="button">Copy Prompt</button>
+          <button id="prompt-close" class="secondary" type="button">Close</button>
+        </footer>
+      </article>
+    </dialog>
+
+    <script>
+      const state = {
+        rows: [],
+        packages: [],
+        summary: null,
+        ecosystems: ["node"],
+        batch: [],
+        pending: [],
+        allowMajor: false,
+      };
+
+      const els = {
+        loading: document.getElementById("loading"),
+        sections: document.getElementById("sections"),
+        message: document.getElementById("monitor-message"),
+        lastCheck: document.getElementById("last-check"),
+        ecosystem: document.getElementById("filter-ecosystem"),
+        package: document.getElementById("filter-package"),
+        search: document.getElementById("filter-search"),
+        outdated: document.getElementById("filter-outdated"),
+        refresh: document.getElementById("refresh-btn"),
+        prompt: document.getElementById("prompt-btn"),
+        upgradePrompt: document.getElementById("upgrade-prompt-btn"),
+        updateAll: document.getElementById("update-all-btn"),
+        confirmDialog: document.getElementById("confirm-dialog"),
+        confirmTitle: document.getElementById("confirm-title"),
+        confirmBody: document.getElementById("confirm-body"),
+        confirmCancel: document.getElementById("confirm-cancel"),
+        confirmOk: document.getElementById("confirm-ok"),
+        batchDialog: document.getElementById("batch-dialog"),
+        batchBody: document.getElementById("batch-body"),
+        batchCancel: document.getElementById("batch-cancel"),
+        batchConfirm: document.getElementById("batch-confirm"),
+        promptDialog: document.getElementById("prompt-dialog"),
+        promptTitle: document.getElementById("prompt-title"),
+        promptNote: document.getElementById("prompt-note"),
+        promptText: document.getElementById("prompt-text"),
+        promptCopy: document.getElementById("prompt-copy"),
+        promptClose: document.getElementById("prompt-close"),
+        statTotal: document.getElementById("stat-total"),
+        statOutdated: document.getElementById("stat-outdated"),
+        statCurrent: document.getElementById("stat-current"),
+        statErrors: document.getElementById("stat-errors"),
+      };
+
+      function escapeHtml(value) {
+        return String(value)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      }
+
+      function showMessage(text, kind = "") {
+        els.message.textContent = text || "";
+        els.message.style.color = kind === "error" ? "var(--danger)" : "";
+      }
+
+      function isOutdated(row) {
+        return [
+          "patch-available",
+          "minor-available",
+          "major-available",
+          "deprecated",
+        ].includes(row.registry.classification);
+      }
+
+      function canUpdate(row) {
+        return !row.local && isOutdated(row) && Boolean(row.registry.latestPatch || row.registry.latestMinor || row.registry.latest);
+      }
+
+      function statusLabel(value) {
+        return value.replaceAll("-", " ");
+      }
+
+      function locationLabel(manifestId) {
+        if (manifestId === ".") return "root";
+        if (manifestId === "cargo:.") return "Cargo.toml";
+        return manifestId;
+      }
+
+      function parseSemVerParts(spec) {
+        const match = String(spec).match(/(\d+)\.(\d+)(?:\.(\d+))?/);
+        if (!match) return null;
+        return {
+          major: Number(match[1]),
+          minor: Number(match[2]),
+          patch: match[3] !== undefined ? Number(match[3]) : 0,
+        };
+      }
+
+      function isMajorBump(row, target) {
+        const current = parseSemVerParts(row.resolved || row.declared);
+        const next = parseSemVerParts(target);
+        if (!current || !next) return false;
+        if (next.major > current.major) return true;
+        return row.ecosystem === "rust" && current.major === 0 && next.minor > current.minor;
+      }
+
+      function conservativeTarget(row) {
+        const classification = row.registry.classification;
+        if (classification === "patch-available" && row.registry.latestPatch) {
+          return row.registry.latestPatch;
+        }
+        if (
+          (classification === "patch-available" || classification === "minor-available") &&
+          row.registry.latestMinor
+        ) {
+          return row.registry.latestMinor;
+        }
+        if (classification === "major-available" && row.registry.latestMinor) {
+          return row.registry.latestMinor;
+        }
+        if (classification === "deprecated" && row.registry.latestMinor) {
+          return row.registry.latestMinor;
+        }
+        return null;
+      }
+
+      function targetOptions(row) {
+        const options = [];
+        const safe = conservativeTarget(row);
+        if (safe) options.push([safe, `Safe · ${safe}`]);
+        if (row.registry.latestPatch) {
+          options.push([row.registry.latestPatch, `Patch · ${row.registry.latestPatch}`]);
+        }
+        if (row.registry.latestMinor) {
+          options.push([row.registry.latestMinor, `Minor · ${row.registry.latestMinor}`]);
+        }
+        if (row.registry.latest) {
+          const majorBump = isMajorBump(row, row.registry.latest);
+          options.push([
+            row.registry.latest,
+            majorBump
+              ? `Latest stable (major) · ${row.registry.latest}`
+              : `Latest stable · ${row.registry.latest}`,
+          ]);
+        }
+        for (const version of (row.registry.versions || []).slice(0, 30)) {
+          options.push([version, version]);
+        }
+        const seen = new Set();
+        return options.filter(([version]) => {
+          if (seen.has(version)) return false;
+          seen.add(version);
+          return true;
+        });
+      }
+
+      function selectedIds() {
+        return [...document.querySelectorAll("input.row-select:checked")].map(
+          (input) => input.value,
+        );
+      }
+
+      function filteredRows() {
+        const ecosystem = els.ecosystem.value;
+        const pkg = els.package.value;
+        const q = els.search.value.trim().toLowerCase();
+        const onlyOutdated = els.outdated.checked;
+
+        return state.rows.filter((row) => {
+          if (ecosystem !== "all" && row.ecosystem !== ecosystem) return false;
+          if (pkg !== "all" && row.manifestId !== pkg) return false;
+          if (q && !row.dependency.toLowerCase().includes(q)) return false;
+          if (onlyOutdated && !isOutdated(row)) return false;
+          return true;
+        });
+      }
+
+      function renderFilters() {
+        const ecosystems = state.summary?.ecosystems || state.ecosystems || ["node"];
+        const currentEco = els.ecosystem.value || "all";
+        els.ecosystem.innerHTML =
+          `<option value="all">All</option>` +
+          ecosystems
+            .map(
+              (eco) =>
+                `<option value="${escapeHtml(eco)}">${escapeHtml(
+                  eco === "node" ? "Node.js" : eco === "rust" ? "Rust (Cargo)" : eco,
+                )}</option>`,
+            )
+            .join("");
+        els.ecosystem.value = ecosystems.includes(currentEco) || currentEco === "all"
+          ? currentEco
+          : "all";
+
+        const currentPkg = els.package.value || "all";
+        const packages = state.packages.filter((pkg) => {
+          if (els.ecosystem.value === "all") return true;
+          return state.rows.some(
+            (row) => row.manifestId === pkg.id && row.ecosystem === els.ecosystem.value,
+          );
+        });
+        els.package.innerHTML =
+          `<option value="all">All</option>` +
+          packages
+            .map(
+              (pkg) =>
+                `<option value="${escapeHtml(pkg.id)}">${escapeHtml(pkg.label)}</option>`,
+            )
+            .join("");
+        els.package.value = [...packages.map((p) => p.id), "all"].includes(currentPkg)
+          ? currentPkg
+          : "all";
+      }
+
+      function renderStats() {
+        const summary = state.summary || {};
+        els.statTotal.textContent = String(summary.total ?? summary.uniqueDependencies ?? 0);
+        els.statOutdated.textContent = String(summary.outdated ?? summary.updatesAvailable ?? 0);
+        els.statCurrent.textContent = String(summary.upToDate ?? 0);
+        els.statErrors.textContent = String(summary.errors ?? summary.registryFailures ?? 0);
+        if (summary.lastRegistryCheckAt) {
+          els.lastCheck.textContent = `Last check ${new Date(
+            summary.lastRegistryCheckAt,
+          ).toLocaleString()}`;
+        }
+      }
+
+      function renderRow(row) {
+        const options = targetOptions(row);
+        const defaultTarget = conservativeTarget(row);
+        const selectHtml = options.length
+          ? `<select class="target-version" data-id="${escapeHtml(row.id)}">
+              ${options
+                .map(
+                  ([version, label]) =>
+                    `<option value="${escapeHtml(version)}" ${
+                      version === defaultTarget ? "selected" : ""
+                    }>${escapeHtml(label)}</option>`,
+                )
+                .join("")}
+            </select>`
+          : `<span class="local-label">${row.local ? "LOCAL" : "n/a"}</span>`;
+
+        const action = row.local
+          ? `<span class="local-label">LOCAL</span>`
+          : canUpdate(row)
+            ? `<button class="outline update-one" type="button" data-id="${escapeHtml(
+                row.id,
+              )}">Update</button>`
+            : row.registry.classification === "up-to-date"
+              ? `<span class="badge badge-up-to-date">up to date</span>`
+              : `<button class="outline" type="button" disabled>Update</button>`;
+
+        const depUrl =
+          row.ecosystem === "rust"
+            ? `https://crates.io/crates/${encodeURIComponent(row.dependency)}`
+            : `https://www.npmjs.com/package/${encodeURIComponent(row.dependency)}`;
+
+        const resolvedNote =
+          row.resolved && row.resolved !== row.declared
+            ? `<small>resolved ${escapeHtml(row.resolved)}</small>`
+            : "";
+
+        return `
+          <tr data-id="${escapeHtml(row.id)}">
+            <td>
+              <input class="row-select" type="checkbox" value="${escapeHtml(row.id)}" ${
+                canUpdate(row) ? "" : "disabled"
+              } />
+            </td>
+            <td>
+              <a class="dep-name" href="${depUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+                row.dependency,
+              )}</a>
+            </td>
+            <td><code>${escapeHtml(row.depType)}</code></td>
+            <td><code>${escapeHtml(row.declared)}</code>${resolvedNote}</td>
+            <td>
+              <div class="row-actions">
+                ${selectHtml}
+              </div>
+            </td>
+            <td>
+              <span class="badge badge-${escapeHtml(
+                row.registry.classification,
+              )}" title="${escapeHtml(row.registry.error || "")}">${escapeHtml(
+                statusLabel(row.registry.classification),
+              )}</span>
+            </td>
+            <td>${action}</td>
+          </tr>
+        `;
+      }
+
+      function packageCardTitle(manifestId) {
+        if (manifestId === ".") return "Root";
+        if (manifestId === "cargo:.") return "Cargo Workspace";
+        const pkg = state.packages.find((item) => item.id === manifestId);
+        return pkg?.label || pkg?.name || locationLabel(manifestId);
+      }
+
+      function packageCardPath(manifestId) {
+        const pkg = state.packages.find((item) => item.id === manifestId);
+        if (pkg?.relativePackageJson) return pkg.relativePackageJson;
+        if (manifestId === ".") return "package.json";
+        if (manifestId === "cargo:.") return "Cargo.toml";
+        return `${manifestId}/package.json`;
+      }
+
+      function renderSections() {
+        const rows = filteredRows();
+        els.loading.hidden = true;
+
+        if (rows.length === 0) {
+          els.sections.innerHTML = `<div class="empty">No dependencies match the current filters.</div>`;
+          els.updateAll.disabled = true;
+          return;
+        }
+
+        const byPackage = new Map();
+        for (const row of rows) {
+          const list = byPackage.get(row.manifestId) || [];
+          list.push(row);
+          byPackage.set(row.manifestId, list);
+        }
+
+        const orderedIds = [...byPackage.keys()].sort((a, b) => {
+          const rank = (id) => {
+            if (id === ".") return 0;
+            if (id.startsWith("packages/")) return 1;
+            if (id === "cargo:.") return 2;
+            if (id.startsWith("crates/")) return 3;
+            return 4;
+          };
+          const diff = rank(a) - rank(b);
+          return diff !== 0 ? diff : a.localeCompare(b);
+        });
+
+        els.sections.innerHTML = `<div class="package-cards">${orderedIds
+          .map((manifestId) => {
+            const packageRows = byPackage.get(manifestId) || [];
+            const outdated = packageRows.filter(isOutdated).length;
+            return `
+              <section class="package-card" data-package="${escapeHtml(manifestId)}">
+                <header class="package-card-header">
+                  <div>
+                    <h2>${escapeHtml(packageCardTitle(manifestId))}</h2>
+                    <div class="meta"><code>${escapeHtml(
+                      packageCardPath(manifestId),
+                    )}</code></div>
+                  </div>
+                  <div class="counts">${packageRows.length} deps · ${outdated} outdated</div>
+                </header>
+                <div class="package-card-body monitor-table-wrap">
+                  <table class="monitor-table">
+                    <thead>
+                      <tr>
+                        <th></th>
+                        <th>Dependency</th>
+                        <th>Type</th>
+                        <th>Current</th>
+                        <th>Target</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${packageRows.map(renderRow).join("")}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            `;
+          })
+          .join("")}</div>`;
+
+        const outdatedCount = rows.filter((row) => canUpdate(row)).length;
+        els.updateAll.disabled = outdatedCount === 0;
+      }
+
+      function rowById(id) {
+        return state.rows.find((row) => row.id === id);
+      }
+
+      function selectedTarget(id) {
+        const select = document.querySelector(
+          `select.target-version[data-id="${CSS.escape(id)}"]`,
+        );
+        return select?.value || conservativeTarget(rowById(id)) || null;
+      }
+
+      function openConfirm(updates, allowMajor) {
+        state.pending = updates;
+        state.allowMajor = allowMajor;
+        els.confirmTitle.textContent =
+          updates.length === 1 ? "Confirm update" : `Confirm ${updates.length} updates`;
+        els.confirmBody.innerHTML = `
+          <p style="font-size:0.86rem">Updates write package manifests and refresh lockfiles (<code>pnpm install --lockfile-only --ignore-scripts</code> for Node, <code>cargo update --workspace</code> for Rust).</p>
+          <ul style="font-size:0.84rem">
+            ${updates
+              .map((item) => {
+                const row = rowById(item.id);
+                return `<li><strong>${escapeHtml(row.dependency)}</strong> in <code>${escapeHtml(
+                  locationLabel(row.manifestId),
+                )}</code> (${escapeHtml(row.depType)}): <code>${escapeHtml(
+                  row.declared,
+                )}</code> → <code>${escapeHtml(item.targetVersion)}</code></li>`;
+              })
+              .join("")}
+          </ul>
+          ${
+            allowMajor
+              ? `<p><strong>Major updates are included.</strong></p>`
+              : `<p style="color:var(--muted)">Major updates are blocked unless explicitly allowed.</p>`
+          }
+        `;
+        els.confirmDialog.showModal();
+      }
+
+      function renderBatchDialog() {
+        els.batchBody.innerHTML = state.batch
+          .map((item) => {
+            const row = rowById(item.id);
+            const options = targetOptions(row);
+            return `
+              <tr data-id="${escapeHtml(item.id)}">
+                <td><strong>${escapeHtml(row.dependency)}</strong></td>
+                <td><code>${escapeHtml(locationLabel(row.manifestId))}</code></td>
+                <td><code>${escapeHtml(row.depType)}</code></td>
+                <td><code>${escapeHtml(row.declared)}</code></td>
+                <td>
+                  <select class="batch-target" data-id="${escapeHtml(item.id)}">
+                    ${options
+                      .map(
+                        ([version, label]) =>
+                          `<option value="${escapeHtml(version)}" ${
+                            version === item.targetVersion ? "selected" : ""
+                          }>${escapeHtml(label)}</option>`,
+                      )
+                      .join("")}
+                  </select>
+                </td>
+                <td><span class="badge badge-${escapeHtml(
+                  row.registry.classification,
+                )}">${escapeHtml(statusLabel(row.registry.classification))}</span></td>
+                <td><button class="outline batch-remove" type="button" data-id="${escapeHtml(
+                  item.id,
+                )}">Remove</button></td>
+              </tr>
+            `;
+          })
+          .join("");
+        els.batchConfirm.disabled = state.batch.length === 0;
+      }
+
+      function openBatchDialog(rows) {
+        state.batch = rows
+          .map((row) => {
+            const target = selectedTarget(row.id) || conservativeTarget(row);
+            return target ? { id: row.id, targetVersion: target } : null;
+          })
+          .filter(Boolean);
+        if (state.batch.length === 0) {
+          showMessage("No safe targets available. Select versions manually in the table.", "error");
+          return;
+        }
+        renderBatchDialog();
+        els.batchDialog.showModal();
+      }
+
+      async function executeUpdates(updates, allowMajor) {
+        const payload = {
+          dryRun: false,
+          updates: updates.map((item) => {
+            const row = rowById(item.id);
+            return {
+              manifestId: row.manifestId,
+              dependency: row.dependency,
+              depType: row.depType,
+              targetVersion: item.targetVersion,
+              preserveRange: true,
+              allowMajor,
+            };
+          }),
+        };
+
+        showMessage(`Updating ${updates.length} declaration(s)…`);
+        const res = await fetch("/api/update-bulk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Update failed");
+        showMessage(`Updated ${data.results?.length ?? 0} declaration(s).`);
+        await loadDependencies(true);
+      }
+
+      function promptCell(value) {
+        return String(value ?? "—").replaceAll("|", "\\|").replace(/\s+/g, " ").trim() || "—";
+      }
+
+      function publishedPackageList() {
+        const fromState = (state.packages || [])
+          .filter((pkg) => pkg.id !== ".")
+          .map((pkg) => pkg.name)
+          .filter(Boolean);
+        if (fromState.length > 0) {
+          return fromState.join(", ");
+        }
+        return [
+          "@zealakit/pdf",
+          "@zealakit/pdf-vanilla",
+          "@zealakit/pdf-react",
+          "@zealakit/pdf-vue",
+          "@zealakit/pdf-svelte",
+        ].join(", ");
+      }
+
+      function buildPrompt(rows, options = {}) {
+        const autoUpgrade = options.mode === "upgrade";
+        const generatedAt = state.summary?.lastRegistryCheckAt || new Date().toISOString();
+        const scopeNote = options.scopeNote || "outdated dependencies in monitor scope";
+        const summary = state.summary || {};
+        const inventory = rows
+          .map((row) => {
+            const proposed = autoUpgrade
+              ? row.registry.latest || conservativeTarget(row) || "—"
+              : selectedTarget(row.id) || conservativeTarget(row) || row.registry.latest || "—";
+            return `| ${promptCell(row.ecosystem)} | ${promptCell(locationLabel(row.manifestId))} | ${promptCell(row.packageName)} | ${promptCell(row.dependency)} | ${promptCell(row.depType)} | ${promptCell(row.declared)} | ${promptCell(row.resolved)} | ${promptCell(proposed)} | ${promptCell(row.registry.latestPatch)} | ${promptCell(row.registry.latestMinor)} | ${promptCell(row.registry.latestMajor)} | ${promptCell(row.registry.latest)} | ${promptCell(row.registry.classification)} | ${row.local ? "yes" : "no"} |`;
+          })
+          .join("\n");
+
+        const investigationIntro = autoUpgrade
+          ? "Before changing anything, inspect the actual repository and determine:"
+          : "Before recommending any upgrade, inspect the actual repository and determine:";
+
+        const recommendationSection = autoUpgrade
+          ? `## Execution directive — apply upgrades now
+Auto-upgrade mode is enabled. The user explicitly asked you to upgrade the listed dependencies to the newest stable versions the workspace can support. Do not stop to ask for approval before starting, and do not return a recommendation-only report.
+
+1. Work through every inventory row. Treat the **Latest** column (not "Proposed target") as the target: upgrade to the newest stable version published on the registry. If a Latest cell is \`—\`, treat it as a registry error, verify the version yourself, and report the row as blocked rather than guessing.
+2. Prefer the newest stable release of every dependency, **including major versions**, as long as the repository still builds, typechecks, tests, lints, and passes all workspace checks.
+3. Apply upgrades by editing only the monitored manifests (root \`package.json\`, \`packages/*/package.json\`, root \`Cargo.toml\`, and \`crates/*/Cargo.toml\`), then run \`pnpm install\` (for Node changes) and/or \`cargo update --workspace\` (for Rust changes) so \`pnpm-lock.yaml\` / \`Cargo.lock\` stay consistent.
+4. After each batch of upgrades, run \`pnpm build:ts\`, \`pnpm vendor:core\`, \`pnpm typecheck\`, \`pnpm test\`, \`pnpm test:step-1b\`, \`pnpm lint\`, \`pnpm format:check\`, and \`pnpm check:deps\` / \`pnpm check:isolation\` / \`pnpm check:vendored-core\` (plus \`cargo check --workspace\`, \`cargo test --workspace\`, \`cargo clippy --workspace --all-targets\`, and \`pnpm build:wasm\` when Rust crates changed). Keep iterating until all of them pass.
+5. If an upgrade cannot be made green with a reasonable, in-scope change, revert **that single dependency** to the highest version that passes verification and record it as "kept", with the failing signal and reason. Never leave the workspace red.
+6. Fix breakages where they actually live: source code, types, config, and package exports. Never hand-edit generated artifacts (\`packages/*/dist/\`, \`packages/*/wasm/\`, \`target/\`, \`artifacts/\`); regenerate them. If a fix would require touching \`examples/**\`, pin that dependency to a working version instead.
+7. Skip no row silently: every row ends as upgraded to latest, upgraded to a lower latest-compatible version, kept, or blocked with a concrete reason.
+
+## Final report format
+Return one table covering every inventory row: dependency · location · from → to (or kept at) · outcome (upgraded / kept / blocked) · reason when not on the latest version. Then list the exact commands you ran with their result, and call out anything the user must know: lockfile churn, peer-range decisions, deprecated packages, or follow-up work.`
+          : `## Recommendation format
+For each dependency, return exactly one of:
+- Safe to upgrade
+- Safe with code/configuration changes
+- Needs further investigation
+- Not recommended
+
+Explain the reason and identify relevant files or compatibility constraints where possible.
+If proposing a different target than the "Proposed target" column, say why.`;
+
+        const constraintsSection = autoUpgrade
+          ? `## Constraints
+- Never modify \`examples/**\` — not source, manifests, or lockfile entries.
+- Keep \`@zealakit/pdf\` zero-dependency and domain-isolated; keep UI adapters (\`@zealakit/pdf-{vanilla,react,vue,svelte}\`) depending only on their framework peer and \`@zealakit/ui-engine\` (with private \`ui-core\` vendored via \`pnpm vendor:core\`, never published or cross-imported). Preserve \`pnpm check:deps\`, \`pnpm check:domains\`, \`pnpm check:vendored-core\`, \`pnpm check:engine-usage\`, \`pnpm check:isolation\`, \`pnpm check:dom-private\`, \`pnpm check:html-sinks\`, and \`pnpm check:internal-leak\`.
+- For Rust crates, keep \`#![deny(clippy::unwrap_used, clippy::expect_used)]\` and \`#![forbid(unsafe_code)]\` on native builds, and keep single-threaded \`+simd128\` Wasm builds without atomics.
+- Do not hand-edit generated artifacts (\`packages/*/dist/\`, \`packages/*/wasm/\`, \`target/\`, \`artifacts/\`).
+- Preserve intentional peerDependency ranges that are broader than pinned devDependencies; upgrade the pinned devDependencies first and widen peers only when a real compatibility change requires it.
+- Do not commit, push, tag, or publish anything.
+- Do not change the \`packageManager\` field unless the user asks.
+- Do not add, remove, or reclassify dependencies unless an upgrade genuinely requires it; state the reason when it does.
+- Use pnpm only; keep \`pnpm-lock.yaml\` consistent and never introduce a second package manager.
+- If a package is deprecated, stay on its newest published version unless a documented successor exists, and flag the deprecation in the final report.
+- Report honestly: do not claim a dependency was upgraded unless \`pnpm install\` and the verification chain actually succeeded.`
+          : `## Constraints
+- Never modify examples/**
+- Prefer patch/minor over major unless the user explicitly wants a major bump
+- Keep @zealakit/pdf zero-dependency and UI adapters strictly isolated (private ui-core vendored via pnpm vendor:core)
+- Do not edit generated artifacts (packages/*/dist/, packages/*/wasm/, target/, artifacts/)
+- Do not automatically apply upgrades or execute commands unless the user explicitly asks after reviewing your recommendation`;
+
+        return `You are a senior monorepo dependency-upgrade engineer working on the Zealakit PDF repository.
+
+## Context
+- Repository: pdf — Rust/Wasm + pnpm TypeScript monorepo of a zero-dependency PDF core engine/rasterizer (\`@zealakit/pdf\`) plus modular headless UI adapters (vanilla, React, Vue, Svelte) and native Rust crates (\`crates/*\`).
+- Monitored packages & crates: ${publishedPackageList()}.
+- Architecture: \`crates/*\` compile to Wasm bundles under \`packages/pdf/wasm/\`; \`@zealakit/pdf\` is zero-dependency with \`.\`, \`./tools\`, and \`./worker\` entrypoints; private \`ui-core\` is vendored into UI adapters via \`pnpm vendor:core\`, and adapters depend only on their framework peer and \`@zealakit/ui-engine\`. \`pnpm check:deps\`, \`pnpm check:domains\`, \`pnpm check:vendored-core\`, \`pnpm check:isolation\`, \`pnpm check:dom-private\`, and \`pnpm check:html-sinks\` enforce boundaries.
+- Tooling stack to consider: TypeScript (ESM-only \`tsc\` builds with declaration output), \`esbuild\`, \`happy-dom\`, \`playwright\`, \`node --test\`, Oxlint/Oxfmt, React/Vue/Svelte peers, Rust/Wasm build scripts (\`scripts/build-wasm.mjs\`), and example workspaces under \`examples/**\` (do not modify those for upgrades).
+- Scan time: ${generatedAt}
+- Monitor summary (unique deps): total ${summary.total ?? "—"}, outdated ${summary.outdated ?? "—"}, up to date ${summary.upToDate ?? "—"}, registry errors ${summary.errors ?? "—"}.
+- Prompt scope: ${scopeNote} (${rows.length} row(s)).
+- Session mode: ${autoUpgrade ? "auto-upgrade — apply the upgrades yourself, majors allowed when the verification chain stays green" : "advisory only — inspect and recommend, do not write files"}.
+- Monitoring covers root \`package.json\`, \`packages/*/package.json\`, root \`Cargo.toml\`, and \`crates/*/Cargo.toml\`. \`examples/**\` must never be modified via this prompt.
+- This prompt was generated by the local Dependency Monitor. It does NOT mean source code was already inspected.
+
+## Inventory to review
+| Ecosystem | Location | Package name | Dependency | Type | Declared | Resolved | Proposed target | Patch | Minor | Major | Latest | Status | Local |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+${inventory || "| — | — | — | — | — | — | — | — | — | — | — | — | — | — |"}
+
+## Required investigation
+${investigationIntro}
+
+1. Whether the project currently uses APIs affected by the proposed upgrade.
+2. Whether breaking changes exist between the declared/resolved version and the proposed target.
+3. Whether \`tsconfig.base.json\` (\`exactOptionalPropertyTypes\`, \`verbatimModuleSyntax\`, \`NodeNext\`) and package \`tsc\` builds remain clean.
+4. Whether \`esbuild\` bundling, \`node --test\` suites, and Wasm/worker entrypoints remain compatible.
+5. Whether Oxlint / Oxfmt rules or config schemas changed (\`.oxlintrc.json\`, \`.oxfmtrc.json\`) and whether \`pnpm-workspace.yaml\` \`minimumReleaseAgeExclude\` needs adjustment.
+6. Whether \`@zealakit/pdf\` remains zero-dependency, UI adapters stay isolated, and vendored \`ui-core\` checks pass (\`pnpm check:deps\`, \`pnpm check:vendored-core\`, \`pnpm check:isolation\`).
+7. Whether \`packages/*/package.json\` exports (\`.\`, \`./tools\`, \`./worker\`) and ESM/DTS outputs stay valid.
+8. Whether configuration, scripts, tests, skills, or README changes are required.
+9. ${autoUpgrade ? "What the concrete migration work is, and whether it can be completed in this session." : "Whether the upgrade should be performed now, postponed, or avoided."}
+
+${recommendationSection}
+
+${constraintsSection}
+`;
+      }
+
+      async function loadPackages() {
+        const res = await fetch("/api/packages");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to load packages");
+        state.packages = data.packages || [];
+      }
+
+      async function loadDependencies(refresh = false) {
+        els.loading.hidden = false;
+        els.sections.innerHTML = "";
+        els.refresh.disabled = true;
+        els.refresh.textContent = "Loading…";
+        showMessage("");
+
+        try {
+          const res = await fetch(
+            refresh ? "/api/refresh" : "/api/dependencies",
+            refresh
+              ? {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: "{}",
+                }
+              : undefined,
+          );
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Failed to load dependencies");
+          state.rows = data.dependencies || [];
+          state.summary = data.summary || null;
+          state.ecosystems = data.summary?.ecosystems || ["node"];
+          renderFilters();
+          renderStats();
+          renderSections();
+          showMessage(
+            refresh
+              ? "Registry data refreshed."
+              : `Loaded ${state.rows.length} declarations across ${state.summary?.uniqueDependencies ?? 0} unique dependencies.`,
+          );
+        } catch (error) {
+          els.loading.textContent = error instanceof Error ? error.message : String(error);
+          showMessage(els.loading.textContent, "error");
+        } finally {
+          els.loading.hidden = true;
+          els.refresh.disabled = false;
+          els.refresh.textContent = "Refresh Data";
+        }
+      }
+
+      els.refresh.addEventListener("click", () => {
+        void loadDependencies(true);
+      });
+
+      for (const el of [els.ecosystem, els.package, els.search, els.outdated]) {
+        el.addEventListener("change", () => {
+          if (el === els.ecosystem) renderFilters();
+          renderSections();
+        });
+        el.addEventListener("input", () => renderSections());
+      }
+
+      els.sections.addEventListener("click", (event) => {
+        const button = event.target.closest("button.update-one");
+        if (!(button instanceof HTMLButtonElement) || button.disabled) return;
+        const row = rowById(button.dataset.id);
+        if (!row) return;
+        const targetVersion = selectedTarget(row.id);
+        if (!targetVersion) {
+          showMessage("Select a target version first.", "error");
+          return;
+        }
+        openConfirm([{ id: row.id, targetVersion }], isMajorBump(row, targetVersion));
+      });
+
+      els.updateAll.addEventListener("click", () => {
+        const rows = filteredRows().filter(canUpdate);
+        openBatchDialog(rows);
+      });
+
+      els.batchBody.addEventListener("click", (event) => {
+        const button = event.target.closest("button.batch-remove");
+        if (!(button instanceof HTMLButtonElement)) return;
+        state.batch = state.batch.filter((item) => item.id !== button.dataset.id);
+        renderBatchDialog();
+      });
+
+      els.batchBody.addEventListener("change", (event) => {
+        const select = event.target.closest("select.batch-target");
+        if (!(select instanceof HTMLSelectElement)) return;
+        const item = state.batch.find((entry) => entry.id === select.dataset.id);
+        if (item) item.targetVersion = select.value;
+      });
+
+      els.batchCancel.addEventListener("click", () => els.batchDialog.close());
+      els.batchConfirm.addEventListener("click", async () => {
+        const updates = state.batch.map((item) => {
+          const select = els.batchBody.querySelector(
+            `select.batch-target[data-id="${CSS.escape(item.id)}"]`,
+          );
+          return {
+            id: item.id,
+            targetVersion: select?.value || item.targetVersion,
+          };
+        });
+        const allowMajor = updates.some((item) =>
+          isMajorBump(rowById(item.id), item.targetVersion),
+        );
+        if (
+          allowMajor &&
+          !window.confirm("This batch includes major upgrades. Continue?")
+        ) {
+          return;
+        }
+        els.batchConfirm.disabled = true;
+        try {
+          els.batchDialog.close();
+          await executeUpdates(updates, allowMajor);
+        } catch (error) {
+          showMessage(error instanceof Error ? error.message : String(error), "error");
+        } finally {
+          els.batchConfirm.disabled = false;
+        }
+      });
+
+      els.confirmCancel.addEventListener("click", () => els.confirmDialog.close());
+      els.confirmOk.addEventListener("click", async () => {
+        els.confirmOk.disabled = true;
+        try {
+          els.confirmDialog.close();
+          await executeUpdates(state.pending, state.allowMajor);
+        } catch (error) {
+          showMessage(error instanceof Error ? error.message : String(error), "error");
+        } finally {
+          els.confirmOk.disabled = false;
+        }
+      });
+
+      function openPromptDialog(mode) {
+        const autoUpgrade = mode === "upgrade";
+        const selected = selectedIds().map(rowById).filter(Boolean);
+        const usingSelection = selected.length > 0;
+        const rows = usingSelection
+          ? selected.filter(isOutdated)
+          : filteredRows().filter(isOutdated);
+        if (rows.length === 0) {
+          showMessage(
+            usingSelection
+              ? "No outdated dependencies in the current selection."
+              : "No outdated dependencies in the current filter view.",
+            "error",
+          );
+          return;
+        }
+        els.promptTitle.textContent = autoUpgrade ? "AI Auto-Upgrade Prompt" : "AI Check Prompt";
+        els.promptNote.textContent = autoUpgrade
+          ? "Copy into your AI coding assistant. It asks the agent to upgrade every listed dependency to the latest stable version (majors included), edit the manifests, run pnpm install, then verify with build/typecheck/test/lint and workspace boundary checks. The agent writes files; the monitor itself still does not."
+          : "Copy into your AI coding assistant. This does not update packages. Scope: selected outdated rows, otherwise outdated rows in the current filter view (includes each row’s selected target version).";
+        els.promptText.value = buildPrompt(rows, {
+          mode: autoUpgrade ? "upgrade" : "check",
+          scopeNote: usingSelection
+            ? "selected outdated rows"
+            : "outdated rows matching current filters",
+        });
+        els.promptDialog.showModal();
+        els.promptText.focus();
+      }
+
+      els.prompt.addEventListener("click", () => openPromptDialog("check"));
+      els.upgradePrompt.addEventListener("click", () => openPromptDialog("upgrade"));
+
+      els.promptCopy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(els.promptText.value);
+          showMessage("AI prompt copied to clipboard.");
+        } catch {
+          els.promptText.select();
+          document.execCommand("copy");
+          showMessage("AI prompt selected for copy.");
+        }
+      });
+      els.promptClose.addEventListener("click", () => els.promptDialog.close());
+
+      void (async () => {
+        try {
+          await loadPackages();
+          await loadDependencies(false);
+        } catch (error) {
+          showMessage(error instanceof Error ? error.message : String(error), "error");
+        }
+      })();
     </script>
   </body>
 </html>

@@ -3,7 +3,7 @@
 ![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
 Composable, view-only headless React primitives (**9 tree-shakeable subpaths**, `asChild`, zero default CSS) for `@zealakit/pdf`.
 
-- **Version:** `1.0.0-beta.1`
+- **Version:** `1.0.0-beta.2`
 - **License:** MIT (`nqhed - Huy Ed. Nguyen`)
 - **Languages:** English | [Tiếng Việt](./README_VI.md) | [中文](./README_CN.md)
 

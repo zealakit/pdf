@@ -200,7 +200,9 @@ pub fn optimize_pdf(
             let nh = ((h as f64 * scale).round() as usize).max(1);
 
             if is_dct {
-                let mut decoder = zune_jpeg::JpegDecoder::new(data.as_slice());
+                let mut decoder = zune_jpeg::JpegDecoder::new(
+                    zune_jpeg::zune_core::bytestream::ZCursor::new(data.as_slice()),
+                );
                 if let Ok(pixels) = decoder.decode() {
                     if let Some(info) = decoder.info() {
                         let channels = info.components as usize;

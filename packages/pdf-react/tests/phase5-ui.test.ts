@@ -77,7 +77,10 @@ describe("@zealakit/pdf-react Phase 5 ./diff & ./layers", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
-    const controller = createPdfViewerController({ pageCount: 0, initialZoom: 1 });
+    const controller = createPdfViewerController({
+      pageCount: 0,
+      initialZoom: 1,
+    });
     let page0Renders = 0;
 
     function TrackedPage({ pageIndex }: { pageIndex: number }) {
@@ -118,10 +121,18 @@ describe("@zealakit/pdf-react Phase 5 ./diff & ./layers", () => {
     assert.equal(controller.store.getSnapshot().zoom, 1.5);
 
     const rendersBeforeScroll = page0Renders;
-    const viewport = container.querySelector('[data-slot="pdf-viewport"]') as HTMLElement;
-    Object.defineProperty(viewport, "scrollTop", { value: 24_000, configurable: true });
-    Object.defineProperty(viewport, "clientHeight", { value: 800, configurable: true });
-    viewport.dispatchEvent(new Event("scroll", { bubbles: true }));
+    const viewport = container.querySelector(
+      '[data-slot="pdf-viewport"]',
+    ) as HTMLElement;
+    Object.defineProperty(viewport, "scrollTop", {
+      value: 24_000,
+      configurable: true,
+    });
+    Object.defineProperty(viewport, "clientHeight", {
+      value: 800,
+      configurable: true,
+    });
+    viewport.dispatchEvent(new window.Event("scroll", { bubbles: true }));
     assert.equal(controller.store.getSnapshot().scrollTop, 24_000);
     assert.equal(page0Renders, rendersBeforeScroll);
 

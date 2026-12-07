@@ -3,7 +3,7 @@
 ![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
 Thư viện Rust/Wasm xử lý PDF không phụ thuộc runtime ngoài: đọc/tách chữ & bảng, chỉnh sửa khứ hồi, điền form, tạo PDF phân trang thông minh, ký số PAdES, chuẩn hoá PDF/A-2b, render ảnh và 22 AI `/tools` cho Browser, Node.js (`>=20`), Bun và Edge.
 
-- **Phiên bản:** `1.0.0-beta.1`
+- **Phiên bản:** `1.0.0-beta.2`
 - **Giấy phép:** MIT (`nqhed - Huy Ed. Nguyen`)
 - **Ngôn ngữ:** [English](./README.md) | Tiếng Việt | [中文](./README_CN.md)
 

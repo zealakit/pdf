@@ -1,6 +1,6 @@
 {
   "name": "@zealakit/pdf-react",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "private": false,
   "type": "module",
   "sideEffects": false,
@@ -76,21 +76,21 @@
   },
   "dependencies": {},
   "peerDependencies": {
-    "@zealakit/pdf": "^1.0.0-beta.1",
+    "@zealakit/pdf": "^1.0.0-beta.2",
     "@zealakit/ui-engine": "^1.0.0-beta.1",
     "react": ">=18 <20",
     "react-dom": ">=18 <20"
   },
   "devDependencies": {
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@zealakit/pdf": "workspace:*",
     "@zealakit/pdf-conformance": "workspace:*",
     "@zealakit/pdf-ui-core": "workspace:*",
     "@zealakit/ui-engine": "^1.0.0-beta.1",
     "happy-dom": "^21.0.4",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json && node ../../scripts/vendor-core.mjs packages/pdf-react",

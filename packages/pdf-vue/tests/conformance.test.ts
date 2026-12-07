@@ -78,9 +78,15 @@ describe("@zealakit/pdf-vue conformance", () => {
     assert.equal(controller.store.getSnapshot().zoom, 1.5);
 
     const vp = host.querySelector('[data-slot="pdf-viewport"]') as HTMLElement;
-    Object.defineProperty(vp, "scrollTop", { value: 12_000, configurable: true });
-    Object.defineProperty(vp, "clientHeight", { value: 800, configurable: true });
-    vp.dispatchEvent(new Event("scroll"));
+    Object.defineProperty(vp, "scrollTop", {
+      value: 12_000,
+      configurable: true,
+    });
+    Object.defineProperty(vp, "clientHeight", {
+      value: 800,
+      configurable: true,
+    });
+    vp.dispatchEvent(new window.Event("scroll"));
     assert.equal(controller.store.getSnapshot().scrollTop, 12_000);
 
     const p0 = host.querySelector('[data-page-index="0"]');

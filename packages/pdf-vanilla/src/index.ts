@@ -16,7 +16,10 @@ export function attachPdfViewport(
 ): () => void {
   viewport.setAttribute("data-slot", "pdf-viewport");
   const syncZoom = () => {
-    viewport.setAttribute("data-zoom", String(controller.store.getSnapshot().zoom));
+    viewport.setAttribute(
+      "data-zoom",
+      String(controller.store.getSnapshot().zoom),
+    );
   };
   syncZoom();
   const onScroll = () => {

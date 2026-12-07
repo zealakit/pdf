@@ -6,9 +6,13 @@ import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-const installedTargets = spawnSync("rustup", ["target", "list", "--installed"], {
-  encoding: "utf8",
-});
+const installedTargets = spawnSync(
+  "rustup",
+  ["target", "list", "--installed"],
+  {
+    encoding: "utf8",
+  },
+);
 if (installedTargets.status === 0) {
   const targets = installedTargets.stdout
     .split(/\r?\n/)

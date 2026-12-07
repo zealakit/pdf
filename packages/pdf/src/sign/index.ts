@@ -1,5 +1,8 @@
 import { openPdf } from "../api.js";
-import { DEFAULT_MAX_FETCH_BYTES, isBlockedPrivateHost } from "../net-safety.js";
+import {
+  DEFAULT_MAX_FETCH_BYTES,
+  isBlockedPrivateHost,
+} from "../net-safety.js";
 import {
   PdfError,
   type PdfCallOptions,

@@ -257,7 +257,10 @@ export function getSerializableWasmInitOptions():
       readonly render?: WebAssembly.Module | BufferSource | string | undefined;
     }
   | undefined {
-  if (configuredCoreSource === undefined && configuredRenderSource === undefined) {
+  if (
+    configuredCoreSource === undefined &&
+    configuredRenderSource === undefined
+  ) {
     return undefined;
   }
   return {

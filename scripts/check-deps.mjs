@@ -9,16 +9,16 @@ const failures = [];
 const rootPkg = JSON.parse(
   readFileSync(path.join(root, "package.json"), "utf8"),
 );
-if (rootPkg.version !== "1.0.0-beta.1")
-  failures.push("root version must be 1.0.0-beta.1");
+if (rootPkg.version !== "1.0.0-beta.2")
+  failures.push("root version must be 1.0.0-beta.2");
 
 if (existsSync(packagesDir)) {
   for (const dirName of readdirSync(packagesDir)) {
     const pkgPath = path.join(packagesDir, dirName, "package.json");
     if (!existsSync(pkgPath)) continue;
     const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-    if (pkg.version !== "1.0.0-beta.1")
-      failures.push(`${dirName}: version must be 1.0.0-beta.1`);
+    if (pkg.version !== "1.0.0-beta.2")
+      failures.push(`${dirName}: version must be 1.0.0-beta.2`);
     if (pkg.name === "@zealakit/pdf") {
       if (Object.keys(pkg.dependencies ?? {}).length !== 0)
         failures.push("pdf: dependencies must be {}");
@@ -27,8 +27,8 @@ if (existsSync(packagesDir)) {
     } else if (pkg.private === false) {
       if (Object.keys(pkg.dependencies ?? {}).length !== 0)
         failures.push(`${dirName}: dependencies must be {}`);
-      if (pkg.peerDependencies?.["@zealakit/pdf"] !== "^1.0.0-beta.1")
-        failures.push(`${dirName}: missing @zealakit/pdf ^1.0.0-beta.1 peer`);
+      if (pkg.peerDependencies?.["@zealakit/pdf"] !== "^1.0.0-beta.2")
+        failures.push(`${dirName}: missing @zealakit/pdf ^1.0.0-beta.2 peer`);
       if (pkg.peerDependencies?.["@zealakit/ui-engine"] !== "^1.0.0-beta.1")
         failures.push(
           `${dirName}: missing @zealakit/ui-engine ^1.0.0-beta.1 peer`,

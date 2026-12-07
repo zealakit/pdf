@@ -3,7 +3,7 @@
 ![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
 A fast, zero-dependency Rust/WebAssembly PDF toolkit for **Browsers, Node.js (`>=20`), Bun, Edge runtimes, and AI Agents** — with optional headless UI adapters for **React, Vue 3, Svelte 5, and Vanilla DOM**.
 
-- **Version:** `1.0.0-beta.1`
+- **Version:** `1.0.0-beta.2`
 - **License:** MIT (`nqhed - Huy Ed. Nguyen`)
 - **Languages:** English | [Tiếng Việt](./README_VI.md) | [中文](./README_CN.md)
 

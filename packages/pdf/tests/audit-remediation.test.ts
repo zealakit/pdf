@@ -11,10 +11,7 @@ import {
 } from "../dist/index.js";
 import { convertHtmlToPdfWithReport } from "../dist/html/index.js";
 import { convertLatexToPdf } from "../dist/latex/index.js";
-import {
-  fetchSafeBytes,
-  isBlockedPrivateHost,
-} from "../dist/net-safety.js";
+import { fetchSafeBytes, isBlockedPrivateHost } from "../dist/net-safety.js";
 
 describe("Audit remediation edge-case tests (TEST-PDF-01..03)", () => {
   afterEach(async () => {
@@ -24,10 +21,15 @@ describe("Audit remediation edge-case tests (TEST-PDF-01..03)", () => {
 
   test("[TEST-PDF-01] insertBlankPages inserts 1 blank page per index and is no-op on []", async () => {
     const basePdf = await generatePdf({
-      pageSize: "letter",
-      pages: Array.from({ length: 6 }, (_, i) => ({
-        blocks: [{ kind: "text", text: `Page ${i + 1}` }],
-      })),
+      pageSize: "Letter",
+      blocks: Array.from({ length: 6 }, (_, i) =>
+        i === 0
+          ? [{ kind: "paragraph" as const, text: `Page ${i + 1}` }]
+          : [
+              { kind: "pageBreak" as const },
+              { kind: "paragraph" as const, text: `Page ${i + 1}` },
+            ],
+      ).flat(),
     });
 
     const noopBytes = await insertBlankPages(basePdf, []);
@@ -52,7 +54,11 @@ describe("Audit remediation edge-case tests (TEST-PDF-01..03)", () => {
 
   test("[TEST-PDF-02] worker: 'auto' spawns Worker, propagates initPdfWasm URL, honors idleTimeoutMs and transferInput", async () => {
     const posted: Array<{
-      readonly msg: { readonly id: number; readonly op: string; readonly payload: unknown };
+      readonly msg: {
+        readonly id: number;
+        readonly op: string;
+        readonly payload: unknown;
+      };
       readonly transfer: readonly unknown[] | undefined;
     }> = [];
     let terminated = false;
@@ -61,14 +67,21 @@ describe("Audit remediation edge-case tests (TEST-PDF-01..03)", () => {
       onmessage: ((ev: { data: unknown }) => void) | null = null;
       onerror: ((ev: { message: string }) => void) | null = null;
       constructor(_url: URL | string, _opts?: unknown) {}
-      postMessage(msg: { id: number; op: string; payload: unknown }, transfer?: unknown[]): void {
+      postMessage(
+        msg: { id: number; op: string; payload: unknown },
+        transfer?: unknown[],
+      ): void {
         posted.push({ msg, transfer });
         queueMicrotask(() => {
           if (msg.op === "init") {
             this.onmessage?.({ data: { id: msg.id, ok: true, result: null } });
           } else if (msg.op === "open") {
             this.onmessage?.({
-              data: { id: msg.id, ok: true, result: { handleId: 77, pageCount: 1 } },
+              data: {
+                id: msg.id,
+                ok: true,
+                result: { handleId: 77, pageCount: 1 },
+              },
             });
           } else {
             this.onmessage?.({ data: { id: msg.id, ok: true, result: null } });
@@ -147,7 +160,7 @@ describe("Audit remediation edge-case tests (TEST-PDF-01..03)", () => {
         let emitted = 0;
         const stream = new ReadableStream<Uint8Array>({
           pull(controller) {
-            if (emitted >= 5) {
+            if (emitted >= 10) {
               controller.close();
               return;
             }
@@ -178,10 +191,9 @@ describe("Audit remediation edge-case tests (TEST-PDF-01..03)", () => {
       );
       await assert.rejects(
         () =>
-          convertLatexToPdf(
-            "\\includegraphics{https://example.com/huge.png}",
-            { onAssetError: "throw" },
-          ),
+          convertLatexToPdf("\\includegraphics{https://example.com/huge.png}", {
+            onAssetError: "throw",
+          }),
         /asset_too_large/,
       );
     } finally {

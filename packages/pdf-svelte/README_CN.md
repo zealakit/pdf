@@ -3,7 +3,7 @@
 ![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
 面向 `@zealakit/pdf` 的无样式只读 Svelte 5 原语组件库（**9 个可 Tree-Shaking 子路径**，支持 `$props()` + `asChild` + `child` snippet）。
 
-- **版本：** `1.0.0-beta.1`
+- **版本：** `1.0.0-beta.2`
 - **许可证：** MIT (`nqhed - Huy Ed. Nguyen`)
 - **语言：** [English](./README.md) | [Tiếng Việt](./README_VI.md) | 中文
 

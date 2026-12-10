@@ -74,6 +74,9 @@ pub extern "C" fn alloc_bytes(len: u32) -> *mut u8 {
     if len == 0 {
         return core::ptr::NonNull::<u8>::dangling().as_ptr();
     }
+    if (len as usize) > crate::limits::DEFAULT_MAX_FFI_ALLOC_BYTES {
+        return core::ptr::null_mut();
+    }
     let boxed = vec![0u8; len as usize].into_boxed_slice();
     Box::into_raw(boxed) as *mut u8
 }

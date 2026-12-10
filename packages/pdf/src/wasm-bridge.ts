@@ -431,6 +431,14 @@ function withAlloc(
 ): void {
   const len = bytes.byteLength;
   const ptr = len > 0 ? exports.alloc_bytes(len) : 0;
+  if (len > 0 && ptr === 0) {
+    throw new PdfError(
+      "PDF1002_INPUT_TOO_LARGE",
+      "runtime",
+      `Wasm allocation failed for ${len} bytes.`,
+      false,
+    );
+  }
   try {
     if (len > 0) {
       new Uint8Array(exports.memory.buffer, ptr, len).set(bytes);

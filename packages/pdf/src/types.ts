@@ -136,6 +136,12 @@ export type PdfWasmInitOptions = {
 
 export type PdfSafetyLimits = {
   readonly maxInputBytes?: number | undefined;
+  readonly maxMarkupBytes?: number | undefined;
+  readonly maxRecursionDepth?: number | undefined;
+  readonly maxBlocks?: number | undefined;
+  readonly maxExternalAssets?: number | undefined;
+  readonly maxTotalAssetBytes?: number | undefined;
+  readonly assetTimeoutMs?: number | undefined;
   readonly maxPageCount?: number | undefined;
   readonly maxStreamBytes?: number | undefined;
   readonly maxTotalDecompressedBytes?: number | undefined;

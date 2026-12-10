@@ -1372,6 +1372,80 @@ export function createPdfToolExecutor(
             },
           };
         }
+        case "mdx_to_pdf": {
+          const mdx = String(args["mdx"] ?? "");
+          if (mdx.length === 0 || mdx.length > 2_097_152) {
+            throw new PdfError(
+              "PDF1006_INVALID_TOOL_ARGS",
+              "runtime",
+              "mdx_to_pdf requires mdx between 1 and 2,097,152 chars.",
+              true,
+            );
+          }
+          const { convertMdxToPdfWithReport } = await import("../mdx/index.js");
+          const result = await convertMdxToPdfWithReport(mdx, {
+            pageSize: args["pageSize"] as
+              | "A4"
+              | "Letter"
+              | "Legal"
+              | "A3"
+              | "A5"
+              | undefined,
+            expressionPolicy: args["expressionPolicy"] as
+              | "inert-text"
+              | "strip"
+              | "reject"
+              | undefined,
+            includeFrontmatterHeader:
+              typeof args["includeFrontmatterHeader"] === "boolean"
+                ? args["includeFrontmatterHeader"]
+                : undefined,
+            limits,
+          });
+          const outputRef = await host.putBytes(
+            result.bytes,
+            "application/pdf",
+          );
+          return {
+            ok: true,
+            data: {
+              outputRef,
+              pageCount: result.pageCount,
+              byteLength: result.bytes.byteLength,
+              frontmatter: result.frontmatter,
+              warnings: result.warnings,
+            },
+          };
+        }
+        case "pdf_to_mdx": {
+          const pdfBytes = await host.getBytes(String(args["fileRef"] ?? ""));
+          const { convertPdfToMdx } = await import("../mdx/index.js");
+          const result = await convertPdfToMdx(pdfBytes, {
+            password:
+              typeof args["password"] === "string"
+                ? args["password"]
+                : undefined,
+            includeFrontmatter:
+              typeof args["includeFrontmatter"] === "boolean"
+                ? args["includeFrontmatter"]
+                : undefined,
+            startPage:
+              typeof args["startPage"] === "number"
+                ? args["startPage"]
+                : undefined,
+            endPage:
+              typeof args["endPage"] === "number" ? args["endPage"] : undefined,
+            limits,
+          });
+          return {
+            ok: true,
+            data: {
+              mdx: result.mdx,
+              frontmatter: result.frontmatter,
+              warnings: result.warnings,
+            },
+          };
+        }
         default:
           throw new PdfError(
             "PDF1006_INVALID_TOOL_ARGS",
@@ -1446,6 +1520,7 @@ const READ_ONLY_TOOLS = new Set([
   "pdf_search",
   "pdf_extract_tables",
   "pdf_to_markdown",
+  "pdf_to_mdx",
   "pdf_to_html",
   "pdf_to_latex",
   "pdf_get_form_fields",
@@ -1470,7 +1545,8 @@ export function toMcpTools(
           !readOnlyHint &&
           t.name !== "pdf_generate" &&
           t.name !== "pdf_convert_html" &&
-          t.name !== "latex_to_pdf",
+          t.name !== "latex_to_pdf" &&
+          t.name !== "mdx_to_pdf",
         idempotentHint: readOnlyHint,
       },
     };

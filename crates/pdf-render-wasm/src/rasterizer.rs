@@ -461,14 +461,32 @@ fn decode_image_xobject(
     });
 
     if filter_name == Some("DCTDecode") {
-        let mut decoder = JpegDecoder::new(zune_jpeg::zune_core::bytestream::ZCursor::new(raw_data));
+        let jpeg_opts = zune_jpeg::zune_core::options::DecoderOptions::default()
+            .set_max_width(pdf_common::limits::DEFAULT_MAX_IMAGE_DIM)
+            .set_max_height(pdf_common::limits::DEFAULT_MAX_IMAGE_DIM);
+        let mut decoder = JpegDecoder::new_with_options(
+            zune_jpeg::zune_core::bytestream::ZCursor::new(raw_data),
+            jpeg_opts,
+        );
         if let Ok(pixels) = decoder.decode() {
             if let Some(info) = decoder.info() {
                 let iw = u32::from(info.width);
                 let ih = u32::from(info.height);
-                let comps = pixels.len() / ((iw * ih).max(1) as usize);
-                let mut rgba = vec![255u8; (iw * ih * 4) as usize];
-                for i in 0..(iw * ih) as usize {
+                let px_total = (iw as usize).saturating_mul(ih as usize);
+                if iw == 0
+                    || ih == 0
+                    || px_total > pdf_common::limits::DEFAULT_MAX_IMAGE_PIXELS
+                {
+                    return None;
+                }
+                let rgba_len = px_total.saturating_mul(4);
+                *total_decompressed = total_decompressed.saturating_add(rgba_len);
+                if *total_decompressed > limits.max_total_decompressed_bytes {
+                    return None;
+                }
+                let comps = pixels.len() / px_total.max(1);
+                let mut rgba = vec![255u8; rgba_len];
+                for i in 0..px_total {
                     let dst = i * 4;
                     if comps >= 3 {
                         rgba[dst] = pixels[i * comps];

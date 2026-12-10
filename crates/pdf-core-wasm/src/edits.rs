@@ -349,6 +349,14 @@ pub fn build_image_xobject(bytes: &[u8]) -> Result<(PdfObject, usize, usize), Pd
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() >= 33 {
         let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize;
         let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]) as usize;
+        if w == 0
+            || h == 0
+            || w > pdf_common::limits::DEFAULT_MAX_IMAGE_DIM
+            || h > pdf_common::limits::DEFAULT_MAX_IMAGE_DIM
+            || w.saturating_mul(h) > pdf_common::limits::DEFAULT_MAX_IMAGE_PIXELS
+        {
+            return Err(PdfWasmError::generate_spec_invalid("imageBytes"));
+        }
         let bit_depth = bytes[24].max(1);
         let color_type = bytes[25];
         let mut idat = Vec::new();
@@ -359,6 +367,11 @@ pub fn build_image_xobject(bytes: &[u8]) -> Result<(PdfObject, usize, usize), Pd
             let data_start = pos + 8;
             let data_end = data_start.saturating_add(len).min(bytes.len());
             if ctype == b"IDAT" {
+                if idat.len().saturating_add(data_end.saturating_sub(data_start))
+                    > pdf_common::limits::DEFAULT_MAX_STREAM_BYTES
+                {
+                    return Err(PdfWasmError::generate_spec_invalid("imageBytes"));
+                }
                 idat.extend_from_slice(&bytes[data_start..data_end]);
             }
             pos = data_end + 4;

@@ -123,6 +123,11 @@ function isSafeAssetUrl(raw: string, baseUrl?: string): string | null {
   }
 }
 
+const DEFAULT_MAX_EXTERNAL_ASSETS = 32;
+const DEFAULT_MAX_TOTAL_ASSET_BYTES = 16_777_216;
+const DEFAULT_MAX_DOM_DEPTH = 64;
+const DEFAULT_MAX_DOM_NODES = 50_000;
+
 async function resolveImageUrl(
   rawSrc: string,
   baseUrl: string | undefined,
@@ -133,6 +138,7 @@ async function resolveImageUrl(
   signal: AbortSignal | undefined,
   warnings: HtmlAssetWarning[],
   resolvedImages: Record<string, number[]>,
+  budget?: { assets: number; totalBytes: number },
 ): Promise<boolean> {
   if (resolvedImages[rawSrc] !== undefined) {
     return true;
@@ -159,13 +165,20 @@ async function resolveImageUrl(
   }
 
   try {
+    if (budget !== undefined && budget.assets >= DEFAULT_MAX_EXTERNAL_ASSETS) {
+      throw new Error("asset_count_limit_exceeded");
+    }
     let bytes: Uint8Array;
     if (assetFetcher !== undefined) {
       bytes = await assetFetcher(safeUrl, signal);
     } else if (safeUrl.startsWith("data:")) {
       const comma = safeUrl.indexOf(",");
       if (comma !== -1 && safeUrl.slice(0, comma).includes(";base64")) {
-        const bin = atob(safeUrl.slice(comma + 1));
+        const b64 = safeUrl.slice(comma + 1);
+        if (Math.floor((b64.length * 3) / 4) > 4_194_304) {
+          throw new Error("asset_too_large");
+        }
+        const bin = atob(b64);
         bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) {
           bytes[i] = bin.charCodeAt(i);
@@ -181,6 +194,16 @@ async function resolveImageUrl(
     }
     if (bytes.byteLength > 4_194_304) {
       throw new Error("asset_too_large");
+    }
+    if (budget !== undefined) {
+      if (
+        budget.totalBytes + bytes.byteLength >
+        DEFAULT_MAX_TOTAL_ASSET_BYTES
+      ) {
+        throw new Error("total_asset_bytes_exceeded");
+      }
+      budget.assets += 1;
+      budget.totalBytes += bytes.byteLength;
     }
     if (bytes.byteLength > 0) {
       resolvedImages[rawSrc] = Array.from(bytes);
@@ -220,8 +243,18 @@ async function walkNode(
     readonly signal?: AbortSignal | undefined;
     readonly warnings: HtmlAssetWarning[];
     readonly resolvedImages: Record<string, number[]>;
+    readonly budget: { assets: number; totalBytes: number };
   },
+  depth = 0,
+  counter: { nodes: number } = { nodes: 0 },
 ): Promise<PdfStyledNode | null> {
+  if (
+    depth >= DEFAULT_MAX_DOM_DEPTH ||
+    counter.nodes >= DEFAULT_MAX_DOM_NODES
+  ) {
+    return null;
+  }
+  counter.nodes += 1;
   if (node.nodeType === 3) {
     const txt = node.nodeValue ?? "";
     if (!txt) {
@@ -253,6 +286,7 @@ async function walkNode(
       opts.signal,
       opts.warnings,
       opts.resolvedImages,
+      opts.budget,
     );
     if (!keep) {
       return null;
@@ -275,7 +309,7 @@ async function walkNode(
     for (let i = 0; i < node.childNodes.length; i++) {
       const ch = node.childNodes[i];
       if (ch) {
-        const mapped = await walkNode(ch, view, opts);
+        const mapped = await walkNode(ch, view, opts, depth + 1, counter);
         if (mapped !== null) {
           children.push(mapped);
         }
@@ -325,6 +359,7 @@ export async function captureElementSnapshot(
 
   const assetWarnings: HtmlAssetWarning[] = [];
   const resolvedImages: Record<string, number[]> = {};
+  const budget = { assets: 0, totalBytes: 0 };
   const root = await walkNode(element as unknown as DomNodeReflect, view, {
     baseUrl: options.baseUrl,
     assetFetcher: options.assetFetcher,
@@ -332,6 +367,7 @@ export async function captureElementSnapshot(
     signal: options.signal,
     warnings: assetWarnings,
     resolvedImages,
+    budget,
   });
 
   if (root === null) {
@@ -380,6 +416,7 @@ export async function checkHtmlStringAssets(
     }
   }
   const policy = options.onAssetError ?? "placeholder";
+  const budget = { assets: 0, totalBytes: 0 };
   const imgSrcRe = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
   for (const match of html.matchAll(imgSrcRe)) {
     const src = match[1] ?? match[2] ?? "";
@@ -392,6 +429,7 @@ export async function checkHtmlStringAssets(
         options.signal,
         warnings,
         resolvedImages,
+        budget,
       );
     }
   }

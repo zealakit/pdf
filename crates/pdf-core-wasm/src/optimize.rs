@@ -200,8 +200,12 @@ pub fn optimize_pdf(
             let nh = ((h as f64 * scale).round() as usize).max(1);
 
             if is_dct {
-                let mut decoder = zune_jpeg::JpegDecoder::new(
+                let jpeg_opts = zune_jpeg::zune_core::options::DecoderOptions::default()
+                    .set_max_width(pdf_common::limits::DEFAULT_MAX_IMAGE_DIM)
+                    .set_max_height(pdf_common::limits::DEFAULT_MAX_IMAGE_DIM);
+                let mut decoder = zune_jpeg::JpegDecoder::new_with_options(
                     zune_jpeg::zune_core::bytestream::ZCursor::new(data.as_slice()),
+                    jpeg_opts,
                 );
                 if let Ok(pixels) = decoder.decode() {
                     if let Some(info) = decoder.info() {

@@ -478,4 +478,43 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
       },
     },
   },
+  {
+    name: "mdx_to_pdf",
+    description:
+      "Compile a non-executing MDX string (frontmatter, Markdown, and safe built-in JSX components) into a vector PDF.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["mdx"],
+      properties: {
+        mdx: { type: "string", minLength: 1, maxLength: 2_097_152 },
+        pageSize: {
+          type: "string",
+          enum: ["A4", "Letter", "Legal", "A3", "A5"],
+        },
+        expressionPolicy: {
+          type: "string",
+          enum: ["inert-text", "strip", "reject"],
+        },
+        includeFrontmatterHeader: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "pdf_to_mdx",
+    description:
+      "Extract a PDF document into valid non-executing MDX with optional YAML frontmatter.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["fileRef"],
+      properties: {
+        fileRef: { type: "string", minLength: 1 },
+        password: { type: "string" },
+        includeFrontmatter: { type: "boolean" },
+        startPage: { type: "integer", minimum: 0 },
+        endPage: { type: "integer", minimum: 0 },
+      },
+    },
+  },
 ];

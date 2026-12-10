@@ -335,7 +335,11 @@ async function resolveLatexAssets(
       } else if (kind === "safe-url" && target.startsWith("data:")) {
         const comma = target.indexOf(",");
         if (comma !== -1 && target.slice(0, comma).includes(";base64")) {
-          const bin = atob(target.slice(comma + 1));
+          const b64 = target.slice(comma + 1);
+          if (Math.floor((b64.length * 3) / 4) > MAX_LATEX_ASSET_BYTES) {
+            throw new Error("asset_too_large");
+          }
+          const bin = atob(b64);
           loaded = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i++) {
             loaded[i] = bin.charCodeAt(i);

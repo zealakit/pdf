@@ -176,7 +176,7 @@ describe("Phase 8 Post-MVP Hardening (EC-PDF-52..EC-PDF-56)", () => {
       ),
       false,
     );
-    assert.equal(PDF_TOOL_DEFINITIONS.length, 22);
+    assert.equal(PDF_TOOL_DEFINITIONS.length, 24);
 
     const exec = createPdfToolExecutor(host, { maxInputBytes: 5_000_000 });
     const invalidSchemaRes = await exec("pdf_extract_text", {});

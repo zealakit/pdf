@@ -223,6 +223,17 @@ fn build_dom_tree(
     attrs: BTreeMap<String, String>,
     css_rules: &BTreeMap<String, BTreeMap<String, String>>,
 ) -> PdfStyledNodeInput {
+    build_dom_tree_depth(tokens, idx, tag_name, attrs, css_rules, 0)
+}
+
+fn build_dom_tree_depth(
+    tokens: &[HtmlToken],
+    idx: &mut usize,
+    tag_name: &str,
+    attrs: BTreeMap<String, String>,
+    css_rules: &BTreeMap<String, BTreeMap<String, String>>,
+    depth: usize,
+) -> PdfStyledNodeInput {
     let mut children = Vec::new();
     let mut text_parts = Vec::new();
 
@@ -266,9 +277,9 @@ fn build_dom_tree(
                         styles: Some(st),
                         children: None,
                     });
-                } else {
+                } else if depth + 1 < pdf_common::limits::DEFAULT_MAX_RECURSION_DEPTH {
                     let child =
-                        build_dom_tree(tokens, idx, name, child_attrs.clone(), css_rules);
+                        build_dom_tree_depth(tokens, idx, name, child_attrs.clone(), css_rules, depth + 1);
                     children.push(child);
                 }
             }
@@ -396,6 +407,34 @@ fn collect_inline_runs(
     inherited_link: Option<String>,
     out: &mut Vec<PdfTextRunInput>,
 ) {
+    collect_inline_runs_depth(
+        node,
+        inherited_color,
+        inherited_bold,
+        inherited_italic,
+        inherited_underline,
+        inherited_fs,
+        inherited_link,
+        out,
+        0,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_inline_runs_depth(
+    node: &PdfStyledNodeInput,
+    inherited_color: Option<String>,
+    inherited_bold: bool,
+    inherited_italic: bool,
+    inherited_underline: bool,
+    inherited_fs: Option<f64>,
+    inherited_link: Option<String>,
+    out: &mut Vec<PdfTextRunInput>,
+    depth: usize,
+) {
+    if depth >= pdf_common::limits::DEFAULT_MAX_RECURSION_DEPTH {
+        return;
+    }
     let tag = node.tag_name.to_ascii_lowercase();
     if tag == "#text" {
         if let Some(ref txt) = node.text_content {
@@ -497,7 +536,7 @@ fn collect_inline_runs(
 
     if let Some(ref children) = node.children {
         for c in children {
-            collect_inline_runs(
+            collect_inline_runs_depth(
                 c,
                 color.clone(),
                 bold,
@@ -506,6 +545,7 @@ fn collect_inline_runs(
                 fs,
                 link.clone(),
                 out,
+                depth + 1,
             );
         }
     }
@@ -554,6 +594,21 @@ fn map_node_to_blocks(
     warnings: &mut Vec<PaginationWarning>,
     out: &mut Vec<PdfBlockInput>,
 ) {
+    map_node_to_blocks_depth(node, resolved_images, on_asset_error, seen_css, warnings, out, 0);
+}
+
+fn map_node_to_blocks_depth(
+    node: &PdfStyledNodeInput,
+    resolved_images: &BTreeMap<String, Vec<u8>>,
+    on_asset_error: Option<&str>,
+    seen_css: &mut BTreeSet<String>,
+    warnings: &mut Vec<PaginationWarning>,
+    out: &mut Vec<PdfBlockInput>,
+    depth: usize,
+) {
+    if depth >= pdf_common::limits::DEFAULT_MAX_RECURSION_DEPTH {
+        return;
+    }
     let tag = node.tag_name.to_ascii_lowercase();
     if matches!(tag.as_str(), "style" | "script" | "head" | "meta" | "link" | "title") {
         return;
@@ -895,13 +950,14 @@ fn map_node_to_blocks(
                 let mut inner_blocks = Vec::new();
                 if let Some(ref children) = node.children {
                     for c in children {
-                        map_node_to_blocks(
+                        map_node_to_blocks_depth(
                             c,
                             resolved_images,
                             on_asset_error,
                             seen_css,
                             warnings,
                             &mut inner_blocks,
+                            depth + 1,
                         );
                     }
                 }
@@ -925,7 +981,15 @@ fn map_node_to_blocks(
                 }
             } else if let Some(ref children) = node.children {
                 for c in children {
-                    map_node_to_blocks(c, resolved_images, on_asset_error, seen_css, warnings, out);
+                    map_node_to_blocks_depth(
+                        c,
+                        resolved_images,
+                        on_asset_error,
+                        seen_css,
+                        warnings,
+                        out,
+                        depth + 1,
+                    );
                 }
             }
         }

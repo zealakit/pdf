@@ -93,3 +93,8 @@ const result = await exec("pdf_extract_text", { documentId: "doc-1" });
 - **Signed PDFs & Redactions:** Incremental saves (`saveMode: "incremental"`) reject redactions (`PDF4005`) and repaired xref tables (`PDF4006`). Use `saveMode: "rewrite"` when redacting.
 - **SSRF & URL Hygiene:** Remote asset/TSA/AIA fetches block private/loopback/link-local/CGNAT (`100.64.0.0/10`) hosts (`isBlockedPrivateHost`), validate `redirect: "manual"` hops, enforce a 4 MiB streaming byte cap, and exported HTML/Markdown neutralize `javascript:` / `data:text/html` links.
 - **Runtime Validation:** AI tool calls validate arguments against `PDF_TOOL_DEFINITIONS` and fail fast with `PDF1006_INVALID_TOOL_ARGS` (`40`–`50` item limits, `maxInputBytes`, `linkUrl` scheme checks).
+
+## Documentation
+
+- Entrypoint: `README.md` (symlinked from root `README.md`)
+- Full 9-locale overviews: `docs/overview/overview.<locale>.md` and `docs/packages/{pdf,pdf-react,pdf-vue,pdf-svelte,pdf-vanilla}/overview.<locale>.md`

@@ -1,15 +1,19 @@
 # @zealakit/pdf
 
+[English](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.en-US.md) | [Tiếng Việt](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.vi-VN.md) | [中文](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.zh-CN.md) | [Русский](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.ru-RU.md) | [Español](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.es-ES.md) | [日本語](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.ja-JP.md) | [ລາວ](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.lo-LA.md) | [Français](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.fr-FR.md) | [Deutsch](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.de-DE.md)
+
 ![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
+
 Bộ công cụ PDF viết bằng Rust/WebAssembly hiệu năng cao, không phụ thuộc runtime ngoài — chạy đồng nhất trên **Trình duyệt, Node.js (`>=20`), Bun, Edge** và **AI Agents**, đi kèm 4 bộ UI adapter không kèm style cho **React, Vue 3, Svelte 5 và Vanilla DOM**.
 
-- **Phiên bản:** `1.0.0-beta.2`
-- **Giấy phép:** MIT (`nqhed - Huy Ed. Nguyen`)
-- **Ngôn ngữ:** [English](./README.md) | Tiếng Việt | [中文](./README_CN.md)
+Trạng thái: **`1.0.0-beta.2` — bản thử nghiệm beta; API có thể thay đổi cho đến `1.0.0`.** Giấy phép: MIT (`nqhed - Huy Ed. Nguyen`).
+
+> **Note**
+> `@zealakit/pdf` là engine PDF hai module Wasm (`pdf_core_wasm.wasm` + `pdf_render_wasm.wasm`) không có phụ thuộc runtime. Bốn UI adapter (`@zealakit/pdf-react`, `@zealakit/pdf-vue`, `@zealakit/pdf-svelte`, `@zealakit/pdf-vanilla`) cung cấp các primitive headless chỉ-xem (`asChild`, không CSS mặc định); các nút/công cụ chỉnh sửa do ứng dụng tự xây bằng `@zealakit/pdf`.
 
 ---
 
-## Tại sao chọn `@zealakit/pdf`?
+## Why `@zealakit/pdf`?
 
 - **Không phụ thuộc thư viện ngoài:** Package lõi `@zealakit/pdf` có `"dependencies": {}` và không dùng DOM global (`window`/`document`), chạy giống hệt nhau trên Node.js, Bun, Edge Workers và Browser.
 - **Tách đôi file Wasm (Tree-shaking chuẩn):** Phân tích, trích xuất, tạo PDF và ký số nằm trong `pdf_core_wasm.wasm` (`~576 KiB` gzip). Bộ render ảnh nằm riêng ở `@zealakit/pdf/render` (`pdf_render_wasm.wasm`), giúp app xử lý text/AI không phải tải phần render ảnh.
@@ -17,13 +21,13 @@ Bộ công cụ PDF viết bằng Rust/WebAssembly hiệu năng cao, không ph�
 
 ---
 
-## 1. Cài đặt
+## 1. Installation
 
 ```bash
-# Thư viện lõi (bắt buộc)
+# Core PDF engine (required)
 pnpm add @zealakit/pdf
 
-# Tuỳ chọn: chọn UI adapter chỉ-xem theo framework của bạn
+# Optional: pick a view-only UI adapter for your framework
 pnpm add @zealakit/pdf-react @zealakit/ui-engine
 pnpm add @zealakit/pdf-vue @zealakit/ui-engine
 pnpm add @zealakit/pdf-svelte @zealakit/ui-engine
@@ -32,9 +36,9 @@ pnpm add @zealakit/pdf-vanilla @zealakit/ui-engine
 
 ---
 
-## 2. Hướng dẫn nhanh trong 5 phút
+## 2. 5-Minute Quickstart
 
-### Đọc file & Trích xuất văn bản / bảng
+### Read & Extract Text / Tables
 
 ```ts
 import { openPdf, extractText, extractTables } from "@zealakit/pdf";
@@ -44,38 +48,38 @@ const bytes = await readFile("invoice.pdf");
 const doc = await openPdf(bytes);
 
 try {
-  console.log("Số trang:", doc.pageCount);
+  console.log("Pages:", doc.pageCount);
 
   const text = await extractText(doc, { startPage: 0, endPage: 1 });
   console.log(text.fullText);
 
   const tables = await extractTables(doc);
-  console.log("Số bảng tìm được:", tables.tables.length);
+  console.log("Detected tables:", tables.tables.length);
 } finally {
-  // Luôn gọi dispose() để giải phóng bộ nhớ Wasm
+  // Always dispose handles to free Wasm memory
   await doc.dispose();
 }
 ```
 
-### Tạo PDF vector mới
+### Generate a Vector PDF
 
 ```ts
 import { generatePdf } from "@zealakit/pdf";
 import { writeFile } from "node:fs/promises";
 
 const pdfBytes = await generatePdf({
-  title: "Báo cáo tháng",
+  title: "Monthly Report",
   pageSize: "A4",
-  headerText: "Nội bộ — Trang {{page}} / {{totalPages}}",
+  headerText: "Confidential — {{page}} / {{totalPages}}",
   blocks: [
-    { kind: "heading", level: 1, text: "Tổng kết Quý 4" },
-    { kind: "paragraph", text: "Tạo trực tiếp bằng Rust/Wasm, hỗ trợ Unicode & Tiếng Việt." },
+    { kind: "heading", level: 1, text: "Q4 Summary" },
+    { kind: "paragraph", text: "Generated locally in Rust/Wasm with zero external tools." },
     {
       kind: "table",
-      headers: ["Hạng mục", "Chi phí"],
+      headers: ["Item", "Amount"],
       rows: [
-        ["Bản quyền", "$1,200"],
-        ["Hỗ trợ", "$400"],
+        ["Licenses", "$1,200"],
+        ["Support", "$400"],
       ],
     },
   ],
@@ -84,39 +88,39 @@ const pdfBytes = await generatePdf({
 await writeFile("report.pdf", pdfBytes);
 ```
 
-### Render trang PDF ra ảnh PNG
+### Render a Page to PNG
 
 ```ts
 import { renderPage } from "@zealakit/pdf/render";
 
 const img = await renderPage(pdfBytes, 0, { format: "png", scale: 1.5 });
 if (img.format === "png") {
-  console.log(`Đã render ${img.widthPx}x${img.heightPx} (${img.data.byteLength} bytes)`);
+  console.log(`Rendered ${img.widthPx}x${img.heightPx} (${img.data.byteLength} bytes)`);
 }
 ```
 
 ---
 
-## 3. Kiến trúc Subpath
+## 3. Package & Subpath Architecture
 
-### Các Subpath lõi (`@zealakit/pdf/*`)
+### Core Subpaths (`@zealakit/pdf/*`)
 
 | Đường dẫn import | Chức năng | API tiêu biểu |
 | --- | --- | --- |
 | `@zealakit/pdf` | Mở, kiểm tra, trích xuất, cắt/ghép, điền form, chỉnh sửa, tạo PDF, nén, OCR, OCG, PDF/A-2b | `openPdf`, `inspectPdf`, `extractText`, `extractTables`, `generatePdf`, `exportDocumentToPdf`, `exportTableToPdf`, `optimizePdf`, `validatePdfArchival`, `convertToPdfA` |
-| `@zealakit/pdf/render` | Bộ render thuần Rust `tiny-skia` (`png`, `jpeg`, `webp`, `raw-rgba`) | `renderPage`, `renderPages`, `registerPdfRasterizerAdapter` |
+| `@zealakit/pdf/render` | Bộ render thuần Rust `tiny-skia` (`png`, `jpeg`, `webp`, `raw-rgba`); chạy trên luồng gọi trừ khi đăng ký adapter riêng | `renderPage`, `renderPages`, `registerPdfRasterizerAdapter` |
 | `@zealakit/pdf/html` | Chuyển đổi HTML/CSS/DOM <-> PDF hai chiều (lọc XSS) | `convertHtmlToPdf`, `convertHtmlToPdfWithReport`, `convertPdfToHtml` |
 | `@zealakit/pdf/markdown` | Chuyển đổi GFM Markdown <-> PDF cho AI/RAG | `convertPdfToMarkdown`, `convertMarkdownToPdf`, `convertMarkdownToPdfWithReport` |
 | `@zealakit/pdf/latex` | Chuyển đổi LaTeX an toàn <-> PDF | `convertLatexToPdf`, `convertLatexToPdfWithReport`, `convertPdfToLatex` |
 | `@zealakit/pdf/diff` | So sánh chữ, bảng và metadata giữa 2 phiên bản PDF | `diffPdfs` |
 | `@zealakit/pdf/sign` | Ký số & xác thực PAdES-B-B / B-T / B-LT / B-LTA | `signPdfCryptographic`, `verifyPdfSignatures`, `createWebCryptoSigner`, `createPkcs12Signer`, `finalizePadesArchival` |
-| `@zealakit/pdf/session` | Phiên làm việc hỗ trợ Undo/Redo (`createPdfSession`) | `createPdfSession`, `createPdfHistory`, `reloadFromBytes` |
+| `@zealakit/pdf/session` | Phiên làm việc hỗ trợ Undo/Redo cho chỉnh sửa tương tác | `createPdfSession`, `createPdfHistory`, `reloadFromBytes` |
 | `@zealakit/pdf/tools` | **22** AI tool schema & executor (OpenAI, Anthropic, Gemini, MCP) | `PDF_TOOL_DEFINITIONS`, `createPdfToolExecutor`, `toOpenAiTools`, `toAnthropicTools`, `toGeminiTools`, `toMcpTools` |
-| `@zealakit/pdf/worker` | Worker cho Browser & Node `worker_threads` | `dispatchWorkerOp` |
+| `@zealakit/pdf/worker` | Worker cho Browser & Node `worker_threads` (`worker: "auto"` tự khởi tạo Worker khi có `Worker` và truyền nguồn `initPdfWasm`) | `dispatchWorkerOp` |
 
-### 4 UI Adapter chỉ-xem (Mỗi package gồm 9 Subpath)
+### View-Only UI Packages (9 Subpaths Each)
 
-Cả 4 package ([`pdf-react`](./packages/pdf-react/README_VI.md), [`pdf-vue`](./packages/pdf-vue/README_VI.md), [`pdf-svelte`](./packages/pdf-svelte/README_VI.md), [`pdf-vanilla`](./packages/pdf-vanilla/README_VI.md)) đều cung cấp 9 subpath giống nhau:
+Cả 4 package ([`pdf-react`](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-react/overview.vi-VN.md), [`pdf-vue`](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-vue/overview.vi-VN.md), [`pdf-svelte`](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-svelte/overview.vi-VN.md), [`pdf-vanilla`](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-vanilla/overview.vi-VN.md)) đều cung cấp 9 subpath giống nhau với đầy đủ tính năng cuộn ảo (`PdfViewport`), cập nhật động `pageCount`, `data-active` trên `PdfPage` và gắn kết vùng `asChild`:
 
 - `.` (Khung xem chính: `PdfRoot`, `PdfViewport`, `PdfPage`, `PdfToolbar`)
 - `./outline` (`PdfOutline`)
@@ -130,23 +134,23 @@ Cả 4 package ([`pdf-react`](./packages/pdf-react/README_VI.md), [`pdf-vue`](./
 
 ---
 
-## 4. Ví dụ các tác vụ phổ biến
+## 4. Common Recipes
 
-### Chỉnh sửa khứ hồi & Lưu tăng dần an toàn chữ ký
+### Round-Trip Editing & Signature-Safe Save
 
 ```ts
 const doc = await openPdf(existingBytes);
 try {
   const edited = await doc.applyEditsAndExport({
     saveMode: "auto", // "auto" | "incremental" | "rewrite"
-    metadata: { author: "Minh Anh" },
+    metadata: { author: "Alice" },
     annotations: [
       {
         id: "note-1",
         pageIndex: 0,
         kind: "text",
         rectPt: { x: 72, y: 700, width: 24, height: 24 },
-        contents: "Kiểm tra lại mục 2",
+        contents: "Please review section 2",
       },
     ],
   });
@@ -155,43 +159,45 @@ try {
 }
 ```
 
-### Chuyển đổi HTML, Markdown & LaTeX hai chiều
+### Bidirectional HTML, Markdown & LaTeX
 
 ```ts
 import { convertHtmlToPdf, convertPdfToHtml } from "@zealakit/pdf/html";
 import { convertPdfToMarkdown, convertMarkdownToPdf } from "@zealakit/pdf/markdown";
 import { convertLatexToPdf, convertPdfToLatex } from "@zealakit/pdf/latex";
 
-const fromHtml = await convertHtmlToPdf("<h1>Hoá đơn</h1><p>Tổng: 99$</p>");
+const fromHtml = await convertHtmlToPdf("<h1>Invoice</h1><p>Total: $99</p>");
 const backToHtml = await convertPdfToHtml(fromHtml, { mode: "semantic" });
 
-const fromMd = await convertMarkdownToPdf("# Ghi chú\n\n- **Nhanh** và bảo mật");
+const fromMd = await convertMarkdownToPdf("# Notes\n\n- **Fast** local PDF");
 const backToMd = await convertPdfToMarkdown(fromMd, { includeFrontmatter: true });
 
-const fromTex = await convertLatexToPdf(String.raw`\documentclass{article}\begin{document}\section{Xin chào}Thế giới\end{document}`);
+const fromTex = await convertLatexToPdf(String.raw`\documentclass{article}\begin{document}\section{Hello}World\end{document}`);
 const backToTex = await convertPdfToLatex(fromTex);
 ```
 
-### Ký số PAdES & Chuẩn lưu trữ `PDF/A-2b`
+### PAdES Digital Signatures & `PDF/A-2b`
 
 ```ts
-import { convertToPdfA } from "@zealakit/pdf";
+import { convertToPdfA, validatePdfArchival } from "@zealakit/pdf";
 import { createWebCryptoSigner, signPdfCryptographic, verifyPdfSignatures } from "@zealakit/pdf/sign";
 
+// Archive as PDF/A-2b (embeds XMP metadata, sRGB ICC v2.1 profile, trailer /ID)
 const { pdfBytes: archivalPdf, report } = await convertToPdfA(pdfBytes, { profile: "PDF/A-2b" });
-console.log("Đạt chuẩn PDF/A-2b:", report.compliant);
+console.log("PDF/A-2b compliant:", report.compliant);
 
+// Sign & verify with WebCrypto
 const signer = createWebCryptoSigner(privateKey, [leafCertDer]);
 const signedPdf = await signPdfCryptographic(archivalPdf, {
   signer,
   padesLevel: "B-B",
-  reason: "Đã phê duyệt",
+  reason: "Approved",
 });
 const verify = await verifyPdfSignatures(signedPdf, { trustedRootsDer: [rootCertDer] });
-console.log("Chữ ký hợp lệ:", verify.allValid);
+console.log("All signatures valid:", verify.allValid);
 ```
 
-### Tích hợp AI Agent (22 Tools)
+### AI Agent Integration (22 Tools)
 
 ```ts
 import { createPdfToolExecutor, toGeminiTools, toOpenAiTools } from "@zealakit/pdf/tools";
@@ -211,7 +217,7 @@ const res = await executor("pdf_inspect", { documentId: "doc-1" });
 
 ---
 
-## 5. Xử lý lỗi & Giới hạn an toàn
+## 5. Error Handling & Safety Limits
 
 Mọi lỗi đều là `PdfError` có `code`, `domain`, `recoverable` và `details`:
 
@@ -233,30 +239,35 @@ try {
 
 ---
 
-## 6. Kiểm thử & Phát triển
+## 6. Contributing & Local Verification
 
 Chạy bên trong thư mục `pdf/`:
 
 ```bash
+# Rust tests & clippy
 cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --manifest-path Cargo.toml --workspace
+
+# Full TypeScript + Wasm + UI + security + size + tree-shaking check suite
 pnpm check
+
+# Quick performance benchmark & 9-locale README check
 pnpm bench
 pnpm readme:check
 
-# Kiểm tra đóng gói npm & Cargo crate trước khi publish
+# Release, Cargo crates & npm publish checks
 pnpm release:check
 pnpm publish:check
 
-# Publish thủ công lên crates.io & npm (sau khi cargo login & npm login)
-pnpm cargo:publish:all   # publish theo thứ tự: zealakit-pdf-common -> zealakit-pdf-core -> zealakit-pdf-render -> zealakit-pdf
-pnpm npm:publish:all     # publish @zealakit/pdf và 4 package UI adapter
+# Manual publish (after cargo login & npm login)
+pnpm cargo:publish:all   # publishes zealakit-pdf-common -> zealakit-pdf-core -> zealakit-pdf-render -> zealakit-pdf
+pnpm npm:publish:all     # publishes @zealakit/pdf and all 4 UI adapter tarballs
 ```
 
-### Dùng trực tiếp trong Rust (`crates.io`)
+### Rust Crates (`crates.io`)
 
 ```bash
 cargo add zealakit-pdf
-# Hoặc chỉ dùng lõi (không kèm bộ render ảnh tiny-skia):
+# Or core only (without the tiny-skia rasterizer):
 cargo add zealakit-pdf --no-default-features --features core
 ```

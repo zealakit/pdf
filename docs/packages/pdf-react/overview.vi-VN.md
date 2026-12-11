@@ -1,19 +1,23 @@
 # @zealakit/pdf-react
 
+[English](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-react/overview.en-US.md) | [Tiếng Việt](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-react/overview.vi-VN.md) | [中文](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-react/overview.zh-CN.md) | [Русский](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-react/overview.ru-RU.md) | [Español](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-react/overview.es-ES.md) | [日本語](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-react/overview.ja-JP.md) | [ລາວ](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-react/overview.lo-LA.md) | [Français](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-react/overview.fr-FR.md) | [Deutsch](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-react/overview.de-DE.md)
+
 ![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
+
 Bộ component React headless chỉ-xem (**9 subpath tối ưu tree-shaking**, hỗ trợ `asChild`, không kèm CSS mặc định) cho `@zealakit/pdf`.
 
-- **Phiên bản:** `1.0.0-beta.2`
-- **Giấy phép:** MIT (`nqhed - Huy Ed. Nguyen`)
-- **Ngôn ngữ:** [English](./README.md) | Tiếng Việt | [中文](./README_CN.md)
+Trạng thái: **`1.0.0-beta.2` — bản thử nghiệm beta; API có thể thay đổi cho đến `1.0.0`.** Giấy phép: MIT (`nqhed - Huy Ed. Nguyen`).
 
-## Cài đặt
+> **Note**
+> `@zealakit/pdf-react` là UI adapter headless chỉ-xem. Các công cụ chỉnh sửa tương tác (nút bôi đen, thanh vẽ chú thích, trình sửa biểu mẫu) thuộc về ứng dụng của bạn sử dụng `@zealakit/pdf` (`openPdf` + `applyEditsAndExport`).
+
+## Installation
 
 ```bash
 pnpm add @zealakit/pdf @zealakit/pdf-react @zealakit/ui-engine react react-dom
 ```
 
-## 9 Subpath chỉ-xem
+## 9 View-Only Subpaths
 
 | Subpath | Component | Chức năng |
 | --- | --- | --- |
@@ -27,7 +31,7 @@ pnpm add @zealakit/pdf @zealakit/pdf-react @zealakit/ui-engine react react-dom
 | `@zealakit/pdf-react/diff` | `PdfDiffOverlay` | Hiển thị vùng khác biệt theo toạ độ affine |
 | `@zealakit/pdf-react/layers` | `PdfLayerList` (`data-visible="true" \| "false"`) | Danh sách bật/tắt layer `/OCG` |
 
-## Ví dụ nhanh
+## Quickstart
 
 ```tsx
 import { PdfPage, PdfRoot, PdfToolbar, PdfViewport } from "@zealakit/pdf-react";

@@ -1,15 +1,19 @@
 # @zealakit/pdf
 
+[English](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.en-US.md) | [Tiếng Việt](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.vi-VN.md) | [中文](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.zh-CN.md) | [Русский](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.ru-RU.md) | [Español](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.es-ES.md) | [日本語](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.ja-JP.md) | [ລາວ](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.lo-LA.md) | [Français](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.fr-FR.md) | [Deutsch](https://github.com/zealakit/pdf/blob/main/docs/overview/overview.de-DE.md)
+
 ![Zealakit PDF cover](https://github.com/zealakit/pdf/blob/main/assets/images/pdf-cover.jpg?raw=true)
+
 高性能、零外部运行时依赖的 Rust/WebAssembly PDF 工具集，原生支持 **浏览器、Node.js (`>=20`)、Bun、Edge** 与 **AI Agents**，并提供面向 **React、Vue 3、Svelte 5 和 Vanilla DOM** 的无样式只读 UI 适配器。
 
-- **版本：** `1.0.0-beta.2`
-- **许可证：** MIT (`nqhed - Huy Ed. Nguyen`)
-- **语言：** [English](./README.md) | [Tiếng Việt](./README_VI.md) | 中文
+状态：**`1.0.0-beta.2` — beta 预发布版本；API 在 `1.0.0` 之前可能会变更。** 许可证：MIT (`nqhed - Huy Ed. Nguyen`)。
+
+> **Note**
+> `@zealakit/pdf` 是一个零运行时依赖的双 Wasm PDF 引擎（`pdf_core_wasm.wasm` + `pdf_render_wasm.wasm`）。四个 UI 适配器（`@zealakit/pdf-react`、`@zealakit/pdf-vue`、`@zealakit/pdf-svelte`、`@zealakit/pdf-vanilla`）提供只读无头原语（`asChild`，零默认 CSS）；交互式编辑控件应基于 `@zealakit/pdf` 在应用层实现。
 
 ---
 
-## 为什么选择 `@zealakit/pdf`？
+## Why `@zealakit/pdf`?
 
 - **零外部运行时依赖：** 核心包 `@zealakit/pdf` 保持 `"dependencies": {}`，且不依赖任何 DOM 全局变量，可在 Node.js、Bun、Edge Workers 和浏览器中一致运行。
 - **双 Wasm 极致 Tree-Shaking：** 解析、提取、生成和签名位于 `pdf_core_wasm.wasm`（gzip 后约 `576 KiB`），像素栅格化独立于 `@zealakit/pdf/render`（`pdf_render_wasm.wasm`），纯文本和 AI 应用无需加载渲染器。
@@ -17,13 +21,13 @@
 
 ---
 
-## 1. 安装
+## 1. Installation
 
 ```bash
-# 核心 PDF 引擎（必需）
+# Core PDF engine (required)
 pnpm add @zealakit/pdf
 
-# 可选：按框架安装只读 UI 适配器
+# Optional: pick a view-only UI adapter for your framework
 pnpm add @zealakit/pdf-react @zealakit/ui-engine
 pnpm add @zealakit/pdf-vue @zealakit/ui-engine
 pnpm add @zealakit/pdf-svelte @zealakit/ui-engine
@@ -32,9 +36,9 @@ pnpm add @zealakit/pdf-vanilla @zealakit/ui-engine
 
 ---
 
-## 2. 5 分钟快速上手
+## 2. 5-Minute Quickstart
 
-### 打开并提取文本 / 表格
+### Read & Extract Text / Tables
 
 ```ts
 import { openPdf, extractText, extractTables } from "@zealakit/pdf";
@@ -44,38 +48,38 @@ const bytes = await readFile("invoice.pdf");
 const doc = await openPdf(bytes);
 
 try {
-  console.log("页数:", doc.pageCount);
+  console.log("Pages:", doc.pageCount);
 
   const text = await extractText(doc, { startPage: 0, endPage: 1 });
   console.log(text.fullText);
 
   const tables = await extractTables(doc);
-  console.log("识别表格数:", tables.tables.length);
+  console.log("Detected tables:", tables.tables.length);
 } finally {
-  // 请务必调用 dispose() 释放 Wasm 内存句柄
+  // Always dispose handles to free Wasm memory
   await doc.dispose();
 }
 ```
 
-### 生成矢量 PDF
+### Generate a Vector PDF
 
 ```ts
 import { generatePdf } from "@zealakit/pdf";
 import { writeFile } from "node:fs/promises";
 
 const pdfBytes = await generatePdf({
-  title: "月度报告",
+  title: "Monthly Report",
   pageSize: "A4",
-  headerText: "内部文档 — 第 {{page}} / {{totalPages}} 页",
+  headerText: "Confidential — {{page}} / {{totalPages}}",
   blocks: [
-    { kind: "heading", level: 1, text: "Q4 总结" },
-    { kind: "paragraph", text: "基于 Rust/Wasm 本地生成，零外部工具依赖。" },
+    { kind: "heading", level: 1, text: "Q4 Summary" },
+    { kind: "paragraph", text: "Generated locally in Rust/Wasm with zero external tools." },
     {
       kind: "table",
-      headers: ["项目", "金额"],
+      headers: ["Item", "Amount"],
       rows: [
-        ["软件授权", "$1,200"],
-        ["技术支持", "$400"],
+        ["Licenses", "$1,200"],
+        ["Support", "$400"],
       ],
     },
   ],
@@ -84,27 +88,27 @@ const pdfBytes = await generatePdf({
 await writeFile("report.pdf", pdfBytes);
 ```
 
-### 将页面渲染为 PNG 图片
+### Render a Page to PNG
 
 ```ts
 import { renderPage } from "@zealakit/pdf/render";
 
 const img = await renderPage(pdfBytes, 0, { format: "png", scale: 1.5 });
 if (img.format === "png") {
-  console.log(`渲染完成 ${img.widthPx}x${img.heightPx} (${img.data.byteLength} 字节)`);
+  console.log(`Rendered ${img.widthPx}x${img.heightPx} (${img.data.byteLength} bytes)`);
 }
 ```
 
 ---
 
-## 3. 子路径架构
+## 3. Package & Subpath Architecture
 
-### 核心子路径 (`@zealakit/pdf/*`)
+### Core Subpaths (`@zealakit/pdf/*`)
 
 | 导入路径 | 功能说明 | 主要导出 |
 | --- | --- | --- |
 | `@zealakit/pdf` | 打开、检查、提取、拆分/合并、表单、编辑、生成、压缩、OCR、OCG 图层、PDF/A-2b | `openPdf`, `inspectPdf`, `extractText`, `extractTables`, `generatePdf`, `exportDocumentToPdf`, `exportTableToPdf`, `optimizePdf`, `validatePdfArchival`, `convertToPdfA` |
-| `@zealakit/pdf/render` | 纯 Rust `tiny-skia` 光栅化渲染器（`png`, `jpeg`, `webp`, `raw-rgba`） | `renderPage`, `renderPages`, `registerPdfRasterizerAdapter` |
+| `@zealakit/pdf/render` | 纯 Rust `tiny-skia` 光栅化渲染器（`png`, `jpeg`, `webp`, `raw-rgba`）；默认在调用线程执行，除非注册自定义适配器 | `renderPage`, `renderPages`, `registerPdfRasterizerAdapter` |
 | `@zealakit/pdf/html` | 双向 HTML/CSS/DOM <-> PDF 转换（内置 XSS 过滤） | `convertHtmlToPdf`, `convertHtmlToPdfWithReport`, `convertPdfToHtml` |
 | `@zealakit/pdf/markdown` | 面向 AI/RAG 的 GFM Markdown <-> PDF 双向转换 | `convertPdfToMarkdown`, `convertMarkdownToPdf`, `convertMarkdownToPdfWithReport` |
 | `@zealakit/pdf/latex` | 安全子集 LaTeX <-> PDF 双向转换 | `convertLatexToPdf`, `convertLatexToPdfWithReport`, `convertPdfToLatex` |
@@ -112,11 +116,11 @@ if (img.format === "png") {
 | `@zealakit/pdf/sign` | PAdES-B-B / B-T / B-LT / B-LTA 数字签名与验签 | `signPdfCryptographic`, `verifyPdfSignatures`, `createWebCryptoSigner`, `createPkcs12Signer`, `finalizePadesArchival` |
 | `@zealakit/pdf/session` | 支持撤销/重做（Undo/Redo）的会话历史管理 | `createPdfSession`, `createPdfHistory`, `reloadFromBytes` |
 | `@zealakit/pdf/tools` | **22** 个 AI 工具 Schema 与执行器（OpenAI, Anthropic, Gemini, MCP） | `PDF_TOOL_DEFINITIONS`, `createPdfToolExecutor`, `toOpenAiTools`, `toAnthropicTools`, `toGeminiTools`, `toMcpTools` |
-| `@zealakit/pdf/worker` | 浏览器 Web Worker 与 Node `worker_threads` 调度入口 | `dispatchWorkerOp` |
+| `@zealakit/pdf/worker` | 浏览器 Web Worker 与 Node `worker_threads` 调度入口（`worker: "auto"` 在 `Worker` 可用时启动 Worker 并同步 `initPdfWasm` 来源） | `dispatchWorkerOp` |
 
-### 4 个只读 UI 适配器（每个包含 9 个子路径）
+### View-Only UI Packages (9 Subpaths Each)
 
-[`pdf-react`](./packages/pdf-react/README_CN.md)、[`pdf-vue`](./packages/pdf-vue/README_CN.md)、[`pdf-svelte`](./packages/pdf-svelte/README_CN.md) 与 [`pdf-vanilla`](./packages/pdf-vanilla/README_CN.md) 统一提供以下 9 个只读子路径：
+[`pdf-react`](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-react/overview.zh-CN.md)、[`pdf-vue`](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-vue/overview.zh-CN.md)、[`pdf-svelte`](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-svelte/overview.zh-CN.md) 与 [`pdf-vanilla`](https://github.com/zealakit/pdf/blob/main/docs/packages/pdf-vanilla/overview.zh-CN.md) 统一提供以下 9 个只读子路径，并完整支持虚拟滚动（`PdfViewport`）、动态 `pageCount` 更新、`PdfPage` 的 `data-active` 属性与 `asChild` 区域绑定：
 
 - `.`（主阅读器：`PdfRoot`, `PdfViewport`, `PdfPage`, `PdfToolbar`）
 - `./outline` (`PdfOutline`)
@@ -130,9 +134,9 @@ if (img.format === "png") {
 
 ---
 
-## 4. 常见场景示例
+## 4. Common Recipes
 
-### 往返编辑与签名安全增量保存
+### Round-Trip Editing & Signature-Safe Save
 
 ```ts
 const doc = await openPdf(existingBytes);
@@ -146,7 +150,7 @@ try {
         pageIndex: 0,
         kind: "text",
         rectPt: { x: 72, y: 700, width: 24, height: 24 },
-        contents: "请复核第 2 节",
+        contents: "Please review section 2",
       },
     ],
   });
@@ -155,43 +159,45 @@ try {
 }
 ```
 
-### 双向 HTML、Markdown 与 LaTeX 转换
+### Bidirectional HTML, Markdown & LaTeX
 
 ```ts
 import { convertHtmlToPdf, convertPdfToHtml } from "@zealakit/pdf/html";
 import { convertPdfToMarkdown, convertMarkdownToPdf } from "@zealakit/pdf/markdown";
 import { convertLatexToPdf, convertPdfToLatex } from "@zealakit/pdf/latex";
 
-const fromHtml = await convertHtmlToPdf("<h1>账单</h1><p>总计：$99</p>");
+const fromHtml = await convertHtmlToPdf("<h1>Invoice</h1><p>Total: $99</p>");
 const backToHtml = await convertPdfToHtml(fromHtml, { mode: "semantic" });
 
-const fromMd = await convertMarkdownToPdf("# 笔记\n\n- **快速** 本地转换");
+const fromMd = await convertMarkdownToPdf("# Notes\n\n- **Fast** local PDF");
 const backToMd = await convertPdfToMarkdown(fromMd, { includeFrontmatter: true });
 
-const fromTex = await convertLatexToPdf(String.raw`\documentclass{article}\begin{document}\section{你好}世界\end{document}`);
+const fromTex = await convertLatexToPdf(String.raw`\documentclass{article}\begin{document}\section{Hello}World\end{document}`);
 const backToTex = await convertPdfToLatex(fromTex);
 ```
 
-### PAdES 数字签名与 `PDF/A-2b` 合规归档
+### PAdES Digital Signatures & `PDF/A-2b`
 
 ```ts
-import { convertToPdfA } from "@zealakit/pdf";
+import { convertToPdfA, validatePdfArchival } from "@zealakit/pdf";
 import { createWebCryptoSigner, signPdfCryptographic, verifyPdfSignatures } from "@zealakit/pdf/sign";
 
+// Archive as PDF/A-2b (embeds XMP metadata, sRGB ICC v2.1 profile, trailer /ID)
 const { pdfBytes: archivalPdf, report } = await convertToPdfA(pdfBytes, { profile: "PDF/A-2b" });
-console.log("PDF/A-2b 合规:", report.compliant);
+console.log("PDF/A-2b compliant:", report.compliant);
 
+// Sign & verify with WebCrypto
 const signer = createWebCryptoSigner(privateKey, [leafCertDer]);
 const signedPdf = await signPdfCryptographic(archivalPdf, {
   signer,
   padesLevel: "B-B",
-  reason: "已批准",
+  reason: "Approved",
 });
 const verify = await verifyPdfSignatures(signedPdf, { trustedRootsDer: [rootCertDer] });
-console.log("签名全部有效:", verify.allValid);
+console.log("All signatures valid:", verify.allValid);
 ```
 
-### AI Agent 工具集成（22 个工具）
+### AI Agent Integration (22 Tools)
 
 ```ts
 import { createPdfToolExecutor, toGeminiTools, toOpenAiTools } from "@zealakit/pdf/tools";
@@ -211,7 +217,7 @@ const res = await executor("pdf_inspect", { documentId: "doc-1" });
 
 ---
 
-## 5. 错误处理与安全边界
+## 5. Error Handling & Safety Limits
 
 所有核心及子路径异常均为 `PdfError`，包含 `code`、`domain`、`recoverable` 与 `details`：
 
@@ -233,30 +239,35 @@ try {
 
 ---
 
-## 6. 本地开发与验证
+## 6. Contributing & Local Verification
 
 在 `pdf/` 目录下运行：
 
 ```bash
+# Rust tests & clippy
 cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --manifest-path Cargo.toml --workspace
+
+# Full TypeScript + Wasm + UI + security + size + tree-shaking check suite
 pnpm check
+
+# Quick performance benchmark & 9-locale README check
 pnpm bench
 pnpm readme:check
 
-# 发布前打包校验（npm 与 Cargo crates）
+# Release, Cargo crates & npm publish checks
 pnpm release:check
 pnpm publish:check
 
-# 手动发布到 crates.io 与 npm（需先执行 cargo login 与 npm login）
-pnpm cargo:publish:all   # 按依赖顺序发布：zealakit-pdf-common -> zealakit-pdf-core -> zealakit-pdf-render -> zealakit-pdf
-pnpm npm:publish:all     # 发布 @zealakit/pdf 及 4 个 UI 适配器包
+# Manual publish (after cargo login & npm login)
+pnpm cargo:publish:all   # publishes zealakit-pdf-common -> zealakit-pdf-core -> zealakit-pdf-render -> zealakit-pdf
+pnpm npm:publish:all     # publishes @zealakit/pdf and all 4 UI adapter tarballs
 ```
 
-### 在 Rust 中直接使用 (`crates.io`)
+### Rust Crates (`crates.io`)
 
 ```bash
 cargo add zealakit-pdf
-# 或仅使用核心（不包含 tiny-skia 光栅化渲染器）：
+# Or core only (without the tiny-skia rasterizer):
 cargo add zealakit-pdf --no-default-features --features core
 ```

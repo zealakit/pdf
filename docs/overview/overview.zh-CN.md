@@ -6,7 +6,7 @@
 
 高性能、零外部运行时依赖的 Rust/WebAssembly PDF 工具集，原生支持 **浏览器、Node.js (`>=20`)、Bun、Edge** 与 **AI Agents**，并提供面向 **React、Vue 3、Svelte 5 和 Vanilla DOM** 的无样式只读 UI 适配器。
 
-状态：**`1.0.0-beta.2` — beta 预发布版本；API 在 `1.0.0` 之前可能会变更。** 许可证：MIT (`nqhed - Huy Ed. Nguyen`)。
+状态：**`1.0.0-beta.3` — beta 预发布版本；API 在 `1.0.0` 之前可能会变更。** 许可证：MIT (`nqhed - Huy Ed. Nguyen`)。
 
 > **Note**
 > `@zealakit/pdf` 是一个零运行时依赖的双 Wasm PDF 引擎（`pdf_core_wasm.wasm` + `pdf_render_wasm.wasm`）。四个 UI 适配器（`@zealakit/pdf-react`、`@zealakit/pdf-vue`、`@zealakit/pdf-svelte`、`@zealakit/pdf-vanilla`）提供只读无头原语（`asChild`，零默认 CSS）；交互式编辑控件应基于 `@zealakit/pdf` 在应用层实现。

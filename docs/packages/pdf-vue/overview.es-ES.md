@@ -6,7 +6,7 @@
 
 Primitivas Vue 3 headless componibles de solo lectura (**9 subrutas con tree-shaking**, `.ts` puro `h()` + `asChild`, sin CSS por defecto) para `@zealakit/pdf`.
 
-Estado: **`1.0.0-beta.2` — versión beta preliminar; las API pueden cambiar hasta `1.0.0`.** Licencia: MIT (`nqhed - Huy Ed. Nguyen`).
+Estado: **`1.0.0-beta.3` — versión beta preliminar; las API pueden cambiar hasta `1.0.0`.** Licencia: MIT (`nqhed - Huy Ed. Nguyen`).
 
 > **Note**
 > `@zealakit/pdf-vue` es un adaptador de UI headless de solo lectura. Los controles de edición interactiva (botones de redacción, barras de dibujo de anotaciones, editores de formularios) pertenecen a tu aplicación usando `@zealakit/pdf` (`openPdf` + `applyEditsAndExport`).

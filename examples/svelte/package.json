@@ -1,6 +1,6 @@
 {
   "name": "@zealakit/pdf-svelte-example",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.3",
   "private": true,
   "type": "module",
   "author": "nqhed - Huy Ed. Nguyen",
@@ -13,7 +13,8 @@
   "dependencies": {
     "@zealakit/pdf": "workspace:*",
     "@zealakit/pdf-svelte": "workspace:*",
-    "svelte": "^5.19.0"
+    "svelte": "^5.19.0",
+    "@zealakit/ui-engine": "^1.0.0-beta.3"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.3",

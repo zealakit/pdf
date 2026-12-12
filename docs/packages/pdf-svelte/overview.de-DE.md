@@ -6,7 +6,7 @@
 
 Zusammensetzbare, schreibgeschützte Headless-Svelte-5-Primitive (**9 Tree-shaking-fähige Subpfade**, `$props()` + `asChild` + `child`-Snippet, kein Standard-CSS) für `@zealakit/pdf`.
 
-Status: **`1.0.0-beta.2` — Beta-Vorabversion; APIs können sich bis `1.0.0` ändern.** Lizenz: MIT (`nqhed - Huy Ed. Nguyen`).
+Status: **`1.0.0-beta.3` — Beta-Vorabversion; APIs können sich bis `1.0.0` ändern.** Lizenz: MIT (`nqhed - Huy Ed. Nguyen`).
 
 > **Note**
 > `@zealakit/pdf-svelte` ist ein schreibgeschützter Headless-UI-Adapter. Interaktive Bearbeitungssteuerelemente (Schwärzungs-Buttons, Anmerkungs-Symbolleisten, Formulareditoren) gehören in Ihre Anwendung auf Basis von `@zealakit/pdf` (`openPdf` + `applyEditsAndExport`).

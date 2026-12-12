@@ -1382,20 +1382,40 @@ export function createPdfToolExecutor(
               true,
             );
           }
+          const rawPageSize = args["pageSize"];
+          if (
+            rawPageSize !== undefined &&
+            rawPageSize !== "A4" &&
+            rawPageSize !== "Letter" &&
+            rawPageSize !== "Legal" &&
+            rawPageSize !== "A3" &&
+            rawPageSize !== "A5"
+          ) {
+            throw new PdfError(
+              "PDF1006_INVALID_TOOL_ARGS",
+              "runtime",
+              `Invalid pageSize "${String(rawPageSize)}".`,
+              true,
+            );
+          }
+          const rawPolicy = args["expressionPolicy"];
+          if (
+            rawPolicy !== undefined &&
+            rawPolicy !== "inert-text" &&
+            rawPolicy !== "strip" &&
+            rawPolicy !== "reject"
+          ) {
+            throw new PdfError(
+              "PDF1006_INVALID_TOOL_ARGS",
+              "runtime",
+              `Invalid expressionPolicy "${String(rawPolicy)}".`,
+              true,
+            );
+          }
           const { convertMdxToPdfWithReport } = await import("../mdx/index.js");
           const result = await convertMdxToPdfWithReport(mdx, {
-            pageSize: args["pageSize"] as
-              | "A4"
-              | "Letter"
-              | "Legal"
-              | "A3"
-              | "A5"
-              | undefined,
-            expressionPolicy: args["expressionPolicy"] as
-              | "inert-text"
-              | "strip"
-              | "reject"
-              | undefined,
+            pageSize: rawPageSize,
+            expressionPolicy: rawPolicy,
             includeFrontmatterHeader:
               typeof args["includeFrontmatterHeader"] === "boolean"
                 ? args["includeFrontmatterHeader"]
@@ -1419,32 +1439,53 @@ export function createPdfToolExecutor(
         }
         case "pdf_to_mdx": {
           const pdfBytes = await host.getBytes(String(args["fileRef"] ?? ""));
-          const { convertPdfToMdx } = await import("../mdx/index.js");
-          const result = await convertPdfToMdx(pdfBytes, {
-            password:
-              typeof args["password"] === "string"
-                ? args["password"]
-                : undefined,
-            includeFrontmatter:
-              typeof args["includeFrontmatter"] === "boolean"
-                ? args["includeFrontmatter"]
-                : undefined,
-            startPage:
+          const password =
+            typeof args["password"] === "string" ? args["password"] : undefined;
+          const doc = await openPdf(pdfBytes, { password, limits });
+          try {
+            const startPage =
               typeof args["startPage"] === "number"
-                ? args["startPage"]
-                : undefined,
-            endPage:
-              typeof args["endPage"] === "number" ? args["endPage"] : undefined,
-            limits,
-          });
-          return {
-            ok: true,
-            data: {
-              mdx: result.mdx,
-              frontmatter: result.frontmatter,
-              warnings: result.warnings,
-            },
-          };
+                ? Math.max(0, Math.floor(args["startPage"]))
+                : 0;
+            const endPage =
+              typeof args["endPage"] === "number"
+                ? Math.min(
+                    Math.floor(args["endPage"]),
+                    startPage + maxPagesPerExtract - 1,
+                    Math.max(0, doc.pageCount - 1),
+                  )
+                : Math.min(
+                    startPage + maxPagesPerExtract - 1,
+                    Math.max(0, doc.pageCount - 1),
+                  );
+            const { convertPdfToMdx } = await import("../mdx/index.js");
+            const result = await convertPdfToMdx(doc, {
+              includeFrontmatter:
+                typeof args["includeFrontmatter"] === "boolean"
+                  ? args["includeFrontmatter"]
+                  : undefined,
+              startPage,
+              endPage,
+              limits,
+            });
+            const charTruncated = result.mdx.length > maxTextChars;
+            const pageTruncated = endPage + 1 < doc.pageCount;
+            const mdx = charTruncated
+              ? result.mdx.slice(0, maxTextChars)
+              : result.mdx;
+            return {
+              ok: true,
+              data: {
+                mdx,
+                frontmatter: result.frontmatter,
+                warnings: result.warnings,
+                truncated: charTruncated || pageTruncated,
+                nextPageIndex: pageTruncated ? endPage + 1 : null,
+              },
+            };
+          } finally {
+            doc.dispose();
+          }
         }
         default:
           throw new PdfError(

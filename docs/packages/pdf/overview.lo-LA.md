@@ -6,7 +6,7 @@
 
 ຕົວວິເຄາະ, ຕົວດຶງຂໍ້ມູນ, ຕົວແກ້ໄຂ, ຕົວຕື່ມຟອມ, ຕົວສ້າງ, ຕົວເຊັນ PAdES, ຕົວແປງ PDF/A-2b, rasterizer ແລະ AI `/tools` ໃນ Rust/Wasm ທີ່ບໍ່ມີການເພິ່ງພາອາໄສພາຍນອກ ສຳລັບ Browsers, Node.js (`>=20`), Bun ແລະ Edge runtimes.
 
-ສະຖານະ: **`1.0.0-beta.2` — ລຸ້ນທົດສອບ beta; API ອາດຈະປ່ຽນແປງຈົນກວ່າຈະເຖິງ `1.0.0`.** ໃບອະນຸຍາດ: MIT (`nqhed - Huy Ed. Nguyen`).
+ສະຖານະ: **`1.0.0-beta.3` — ລຸ້ນທົດສອບ beta; API ອາດຈະປ່ຽນແປງຈົນກວ່າຈະເຖິງ `1.0.0`.** ໃບອະນຸຍາດ: MIT (`nqhed - Huy Ed. Nguyen`).
 
 > **Note**
 > `@zealakit/pdf` ຮັກສາ `"dependencies": {}` ໂດຍບໍ່ມີ DOM globals ຂອງບຣາວເຊີ ແລະ ແຍກ `tiny-skia` rasterizer ໄວ້ໃນ `@zealakit/pdf/render` ເພື່ອໃຫ້ວຽກຂໍ້ຄວາມ ແລະ AI ບໍ່ຕ້ອງດາວໂຫຼດ `pdf_render_wasm.wasm`.

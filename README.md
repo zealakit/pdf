@@ -6,7 +6,7 @@
 
 A fast, zero-dependency Rust/WebAssembly PDF toolkit for **Browsers, Node.js (`>=20`), Bun, Edge runtimes, and AI Agents** — with optional headless UI adapters for **React, Vue 3, Svelte 5, and Vanilla DOM**.
 
-Status: **`1.0.0-beta.2` — beta pre-release; APIs may change until `1.0.0`.**
+Status: **`1.0.0-beta.3` — beta pre-release; APIs may change until `1.0.0`.**
 
 > **Note**
 > `@zealakit/pdf` is a dual-Wasm PDF engine (`pdf_core_wasm.wasm` + `pdf_render_wasm.wasm`) with zero runtime dependencies. The four UI adapters (`@zealakit/pdf-react`, `@zealakit/pdf-vue`, `@zealakit/pdf-svelte`, `@zealakit/pdf-vanilla`) provide view-only headless primitives (`asChild`, zero default CSS); interactive editing controls belong in your application using `@zealakit/pdf`.

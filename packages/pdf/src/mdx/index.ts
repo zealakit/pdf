@@ -317,7 +317,7 @@ function escapeInlineMdxLine(line: string): string {
     out += seg
       .replace(/\{/g, "\\{")
       .replace(/\}/g, "\\}")
-      .replace(/<(?=[A-Za-z/!])/g, "\\<");
+      .replace(/<(?=[A-Za-z/!>])/g, "\\<");
     if (nextTick === -1) {
       break;
     }
@@ -361,7 +361,10 @@ export function escapeMdxText(markdown: string): string {
         fenceMarker = fenceMatch[1];
         return line;
       }
-      return escapeInlineMdxLine(line);
+      const escaped = escapeInlineMdxLine(line);
+      return /^(?:import|export)\s+/.test(escaped.trimStart())
+        ? escaped.replace(/^(\s*)(import|export)(\s+)/, "$1\\$2$3")
+        : escaped;
     })
     .join("\n");
 }

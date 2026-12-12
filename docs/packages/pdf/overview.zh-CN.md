@@ -6,7 +6,7 @@
 
 零外部运行时依赖的 Rust/Wasm PDF 核心库，支持解析、文本/表格提取、往返编辑、表单填充、智能分页生成、PAdES 签名、PDF/A-2b 转换、页面渲染及 22 个 AI `/tools`，适用于浏览器、Node.js（`>=20`）、Bun 与 Edge。
 
-状态：**`1.0.0-beta.2` — beta 预发布版本；API 在 `1.0.0` 之前可能会变更。** 许可证：MIT (`nqhed - Huy Ed. Nguyen`)。
+状态：**`1.0.0-beta.3` — beta 预发布版本；API 在 `1.0.0` 之前可能会变更。** 许可证：MIT (`nqhed - Huy Ed. Nguyen`)。
 
 > **Note**
 > `@zealakit/pdf` 保持 `"dependencies": {}` 且不依赖任何浏览器 DOM 全局变量，同时将 `tiny-skia` 光栅化器隔离在 `@zealakit/pdf/render` 中，使纯文本和 AI 应用无需下载 `pdf_render_wasm.wasm`。

@@ -6,7 +6,7 @@
 
 面向 `@zealakit/pdf` 的无样式只读 React 原语组件库（**9 个可 Tree-Shaking 子路径**，支持 `asChild`）。
 
-状态：**`1.0.0-beta.2` — beta 预发布版本；API 在 `1.0.0` 之前可能会变更。** 许可证：MIT (`nqhed - Huy Ed. Nguyen`)。
+状态：**`1.0.0-beta.3` — beta 预发布版本；API 在 `1.0.0` 之前可能会变更。** 许可证：MIT (`nqhed - Huy Ed. Nguyen`)。
 
 > **Note**
 > `@zealakit/pdf-react` 是只读无头 UI 适配器。交互式编辑控件（涂黑按钮、批注绘制工具栏、表单编辑器）应基于 `@zealakit/pdf`（`openPdf` + `applyEditsAndExport`）在应用层实现。

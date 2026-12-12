@@ -1,5 +1,6 @@
 import type * as MdxPipelineNs from "./mdx/index.js";
 import type * as RenderPipelineNs from "./render/index.js";
+import { PdfError } from "./types.js";
 
 export type MdxPipelineModule = typeof MdxPipelineNs;
 export type RenderPipelineModule = typeof RenderPipelineNs;
@@ -9,7 +10,12 @@ let renderPromise: Promise<RenderPipelineModule> | null = null;
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
-    throw new Error("Lazy pipeline load aborted.");
+    throw new PdfError(
+      "PDF1005_ABORTED",
+      "runtime",
+      "Lazy pipeline load aborted.",
+      true,
+    );
   }
 }
 

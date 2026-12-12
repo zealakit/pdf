@@ -6,7 +6,7 @@
 
 Une boîte à outils PDF rapide et sans dépendance en Rust/WebAssembly pour **navigateurs, Node.js (`>=20`), Bun, runtimes Edge et agents IA** — avec des adaptateurs UI headless optionnels pour **React, Vue 3, Svelte 5 et Vanilla DOM**.
 
-Statut : **`1.0.0-beta.2` — pré-version bêta ; les API peuvent changer jusqu'à `1.0.0`.** Licence : MIT (`nqhed - Huy Ed. Nguyen`).
+Statut : **`1.0.0-beta.3` — pré-version bêta ; les API peuvent changer jusqu'à `1.0.0`.** Licence : MIT (`nqhed - Huy Ed. Nguyen`).
 
 > **Note**
 > `@zealakit/pdf` est un moteur PDF double Wasm (`pdf_core_wasm.wasm` + `pdf_render_wasm.wasm`) sans aucune dépendance d'exécution. Les quatre adaptateurs UI (`@zealakit/pdf-react`, `@zealakit/pdf-vue`, `@zealakit/pdf-svelte`, `@zealakit/pdf-vanilla`) fournissent des primitives headless en lecture seule (`asChild`, sans CSS par défaut) ; les contrôles d'édition interactifs appartiennent à votre application via `@zealakit/pdf`.

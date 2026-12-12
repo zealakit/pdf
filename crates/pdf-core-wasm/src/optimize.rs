@@ -189,15 +189,29 @@ pub fn optimize_pdf(
             }
             let is_dct = matches!(dict.get("Filter"), Some(PdfObject::Name(n)) if n == "DCTDecode");
             let is_flate = matches!(dict.get("Filter"), Some(PdfObject::Name(n)) if n == "FlateDecode");
-            let w = dict.get("Width").and_then(|o| o.as_i64()).unwrap_or(0) as usize;
-            let h = dict.get("Height").and_then(|o| o.as_i64()).unwrap_or(0) as usize;
-            if w == 0 || h == 0 || (w <= max_edge_px && h <= max_edge_px) {
+            let w = dict
+                .get("Width")
+                .and_then(|o| o.as_i64())
+                .and_then(|v| usize::try_from(v).ok())
+                .unwrap_or(0);
+            let h = dict
+                .get("Height")
+                .and_then(|o| o.as_i64())
+                .and_then(|v| usize::try_from(v).ok())
+                .unwrap_or(0);
+            if w == 0
+                || h == 0
+                || w > pdf_common::limits::DEFAULT_MAX_IMAGE_DIM
+                || h > pdf_common::limits::DEFAULT_MAX_IMAGE_DIM
+                || w.saturating_mul(h) > pdf_common::limits::DEFAULT_MAX_IMAGE_PIXELS
+                || (w <= max_edge_px && h <= max_edge_px)
+            {
                 continue;
             }
 
             let scale = (max_edge_px as f64 / w.max(h) as f64).min(1.0);
-            let nw = ((w as f64 * scale).round() as usize).max(1);
-            let nh = ((h as f64 * scale).round() as usize).max(1);
+            let nw = ((w as f64 * scale).round() as usize).clamp(1, usize::from(u16::MAX));
+            let nh = ((h as f64 * scale).round() as usize).clamp(1, usize::from(u16::MAX));
 
             if is_dct {
                 let jpeg_opts = zune_jpeg::zune_core::options::DecoderOptions::default()
@@ -210,17 +224,22 @@ pub fn optimize_pdf(
                 if let Ok(pixels) = decoder.decode() {
                     if let Some(info) = decoder.info() {
                         let channels = info.components as usize;
+                        let iw = info.width as usize;
+                        let ih = info.height as usize;
+                        let expected_len = iw
+                            .checked_mul(ih)
+                            .and_then(|px| px.checked_mul(channels));
                         if (channels == 1 || channels == 3)
-                            && pixels.len() == (info.width as usize) * (info.height as usize) * channels
+                            && iw > 0
+                            && ih > 0
+                            && expected_len == Some(pixels.len())
                         {
-                            let down = downsample_rgb_box(
-                                &pixels,
-                                info.width as usize,
-                                info.height as usize,
-                                channels,
-                                nw,
-                                nh,
-                            );
+                            let dscale = (max_edge_px as f64 / iw.max(ih) as f64).min(1.0);
+                            let dnw = ((iw as f64 * dscale).round() as usize)
+                                .clamp(1, usize::from(u16::MAX));
+                            let dnh = ((ih as f64 * dscale).round() as usize)
+                                .clamp(1, usize::from(u16::MAX));
+                            let down = downsample_rgb_box(&pixels, iw, ih, channels, dnw, dnh);
                             let mut out_jpeg = Vec::new();
                             let color_type = if channels == 3 {
                                 jpeg_encoder::ColorType::Rgb
@@ -228,12 +247,12 @@ pub fn optimize_pdf(
                                 jpeg_encoder::ColorType::Luma
                             };
                             let enc = jpeg_encoder::Encoder::new(&mut out_jpeg, jpeg_quality);
-                            if enc.encode(&down, nw as u16, nh as u16, color_type).is_ok()
+                            if enc.encode(&down, dnw as u16, dnh as u16, color_type).is_ok()
                                 && out_jpeg.len() < data.len()
                             {
                                 let mut new_dict = dict.clone();
-                                new_dict.insert("Width".to_string(), PdfObject::Int(nw as i64));
-                                new_dict.insert("Height".to_string(), PdfObject::Int(nh as i64));
+                                new_dict.insert("Width".to_string(), PdfObject::Int(dnw as i64));
+                                new_dict.insert("Height".to_string(), PdfObject::Int(dnh as i64));
                                 new_dict.insert(
                                     "Length".to_string(),
                                     PdfObject::Int(out_jpeg.len() as i64),
@@ -265,7 +284,10 @@ pub fn optimize_pdf(
                         Some(PdfObject::Name(n)) if n == "DeviceRGB" => 3,
                         _ => 0,
                     };
-                    if (channels == 1 || channels == 3) && raw.len() == w * h * channels {
+                    let expected_len = w
+                        .checked_mul(h)
+                        .and_then(|px| px.checked_mul(channels));
+                    if (channels == 1 || channels == 3) && expected_len == Some(raw.len()) {
                         let down = downsample_rgb_box(&raw, w, h, channels, nw, nh);
                         let mut enc = ZlibEncoder::new(Vec::new(), Compression::best());
                         if enc.write_all(&down).is_ok() {
@@ -303,8 +325,15 @@ pub fn optimize_pdf(
         for (&id, obj) in &objects {
             if let PdfObject::Stream { dict, data } = obj {
                 let mut hasher = Sha256::new();
-                if let Some(PdfObject::Name(st)) = dict.get("Subtype") {
-                    hasher.update(st.as_bytes());
+                for (k, v) in dict {
+                    if k == "Length" {
+                        continue;
+                    }
+                    hasher.update((k.len() as u32).to_be_bytes());
+                    hasher.update(k.as_bytes());
+                    let serialized = format!("{v:?}");
+                    hasher.update((serialized.len() as u32).to_be_bytes());
+                    hasher.update(serialized.as_bytes());
                 }
                 hasher.update((data.len() as u64).to_be_bytes());
                 hasher.update(data);

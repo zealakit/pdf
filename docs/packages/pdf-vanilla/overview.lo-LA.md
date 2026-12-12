@@ -6,7 +6,7 @@
 
 ອະແດັບເຕີ Vanilla DOM ແບບ programmatic ທີ່ບໍ່ມີ style ແລະ ສຳລັບເບິ່ງຢ່າງດຽວ (**9 subpaths ທີ່ຮອງຮັບ tree-shaking**) ສຳລັບ `@zealakit/pdf`.
 
-ສະຖານະ: **`1.0.0-beta.2` — ລຸ້ນທົດສອບ beta; API ອາດຈະປ່ຽນແປງຈົນກວ່າຈະເຖິງ `1.0.0`.** ໃບອະນຸຍາດ: MIT (`nqhed - Huy Ed. Nguyen`).
+ສະຖານະ: **`1.0.0-beta.3` — ລຸ້ນທົດສອບ beta; API ອາດຈະປ່ຽນແປງຈົນກວ່າຈະເຖິງ `1.0.0`.** ໃບອະນຸຍາດ: MIT (`nqhed - Huy Ed. Nguyen`).
 
 > **Note**
 > `@zealakit/pdf-vanilla` ແມ່ນອະແດັບເຕີ UI headless ສຳລັບເບິ່ງຢ່າງດຽວ. ການຄວບຄຸມການແກ້ໄຂແບບໂຕ້ຕອບ (ປຸ່ມລຶບຂໍ້ຄວາມ, ແຖບແຕ້ມຄຳອະທິບາຍ, ຕົວແກ້ໄຂຟອມ) ຢູ່ໃນແອັບຂອງທ່ານໂດຍໃຊ້ `@zealakit/pdf` (`openPdf` + `applyEditsAndExport`).

@@ -234,7 +234,7 @@ fn intersect_boxes(a: PdfBox, b: PdfBox) -> PdfBox {
 fn parse_bg_color(bg: Option<&str>) -> Color {
     match bg {
         Some("transparent") => Color::TRANSPARENT,
-        Some(hex) if hex.starts_with('#') && hex.len() >= 7 => {
+        Some(hex) if hex.starts_with('#') && hex.len() >= 7 && hex.is_ascii() => {
             let r = u8::from_str_radix(&hex[1..3], 16).unwrap_or(255);
             let g = u8::from_str_radix(&hex[3..5], 16).unwrap_or(255);
             let b = u8::from_str_radix(&hex[5..7], 16).unwrap_or(255);
@@ -520,14 +520,24 @@ fn decode_image_xobject(
             rgba[i * 4 + 1] = v;
             rgba[i * 4 + 2] = v;
         }
+    } else if cs == Some("DeviceCMYK") && decoded.len() >= px_count * 4 {
+        for i in 0..px_count {
+            let c = f32::from(decoded[i * 4]) / 255.0;
+            let m = f32::from(decoded[i * 4 + 1]) / 255.0;
+            let y = f32::from(decoded[i * 4 + 2]) / 255.0;
+            let k = f32::from(decoded[i * 4 + 3]) / 255.0;
+            rgba[i * 4] = ((1.0 - c) * (1.0 - k) * 255.0).round() as u8;
+            rgba[i * 4 + 1] = ((1.0 - m) * (1.0 - k) * 255.0).round() as u8;
+            rgba[i * 4 + 2] = ((1.0 - y) * (1.0 - k) * 255.0).round() as u8;
+        }
+    } else if decoded.len() >= px_count * 4 {
+        rgba.copy_from_slice(&decoded[..px_count * 4]);
     } else if decoded.len() >= px_count * 3 {
         for i in 0..px_count {
             rgba[i * 4] = decoded[i * 3];
             rgba[i * 4 + 1] = decoded[i * 3 + 1];
             rgba[i * 4 + 2] = decoded[i * 3 + 2];
         }
-    } else if decoded.len() >= px_count * 4 {
-        rgba.copy_from_slice(&decoded[..px_count * 4]);
     } else {
         return None;
     }

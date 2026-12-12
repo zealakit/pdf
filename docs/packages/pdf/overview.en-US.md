@@ -6,7 +6,7 @@
 
 Zero-dependency Rust/Wasm PDF parser, extractor, manipulator, form filler, generator, PAdES signer, PDF/A-2b converter, rasterizer, and AI `/tools` for Browsers, Node.js (`>=20`), Bun, and Edge runtimes.
 
-Status: **`1.0.0-beta.2` — beta pre-release; APIs may change until `1.0.0`.** License: MIT (`nqhed - Huy Ed. Nguyen`).
+Status: **`1.0.0-beta.3` — beta pre-release; APIs may change until `1.0.0`.** License: MIT (`nqhed - Huy Ed. Nguyen`).
 
 > **Note**
 > `@zealakit/pdf` keeps `"dependencies": {}` with zero browser DOM globals, and isolates the `tiny-skia` rasterizer in `@zealakit/pdf/render` so text and AI workloads never download `pdf_render_wasm.wasm`.

@@ -6,7 +6,7 @@
 
 Thư viện Rust/Wasm xử lý PDF không phụ thuộc runtime ngoài: đọc/tách chữ & bảng, chỉnh sửa khứ hồi, điền form, tạo PDF phân trang thông minh, ký số PAdES, chuẩn hoá PDF/A-2b, render ảnh và 22 AI `/tools` cho Browser, Node.js (`>=20`), Bun và Edge.
 
-Trạng thái: **`1.0.0-beta.2` — bản thử nghiệm beta; API có thể thay đổi cho đến `1.0.0`.** Giấy phép: MIT (`nqhed - Huy Ed. Nguyen`).
+Trạng thái: **`1.0.0-beta.3` — bản thử nghiệm beta; API có thể thay đổi cho đến `1.0.0`.** Giấy phép: MIT (`nqhed - Huy Ed. Nguyen`).
 
 > **Note**
 > `@zealakit/pdf` giữ `"dependencies": {}` với không biến toàn cục DOM trình duyệt, đồng thời tách bộ render `tiny-skia` vào `@zealakit/pdf/render` để các tác vụ văn bản và AI không phải tải `pdf_render_wasm.wasm`.

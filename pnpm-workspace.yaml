@@ -8,4 +8,4 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - "oxfmt@0.81.0"
   - "oxlint@1.96.0"
-  - "@zealakit/ui-engine@1.0.0-beta.2"
+  - "@zealakit/ui-engine@1.0.0-beta.3"

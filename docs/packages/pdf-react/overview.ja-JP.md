@@ -6,7 +6,7 @@
 
 `@zealakit/pdf` 向けの合成可能な閲覧専用ヘッドレス React プリミティブ（**Tree-shaking 対応の 9 サブパス**、`asChild`、デフォルト CSS なし）。
 
-ステータス: **`1.0.0-beta.2` — ベータ版プレリリース；`1.0.0` までは API が変更される可能性があります。** ライセンス: MIT (`nqhed - Huy Ed. Nguyen`)。
+ステータス: **`1.0.0-beta.3` — ベータ版プレリリース；`1.0.0` までは API が変更される可能性があります。** ライセンス: MIT (`nqhed - Huy Ed. Nguyen`)。
 
 > **Note**
 > `@zealakit/pdf-react` は閲覧専用のヘッドレス UI アダプターです。対話的な編集コントロール（墨消しボタン、注釈描画ツールバー、フォームエディター）は、`@zealakit/pdf`（`openPdf` + `applyEditsAndExport`）を用いてアプリ側で実装します。

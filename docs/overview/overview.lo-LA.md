@@ -6,7 +6,7 @@
 
 ຊຸດເຄື່ອງມື PDF Rust/WebAssembly ຄວາມໄວສູງທີ່ບໍ່ມີການເພິ່ງພາອາໄສພາຍນອກ ສຳລັບ **Browsers, Node.js (`>=20`), Bun, Edge runtimes ແລະ AI Agents** — ພ້ອມອະແດັບເຕີ UI headless ທາງເລືອກສຳລັບ **React, Vue 3, Svelte 5 ແລະ Vanilla DOM**.
 
-ສະຖານະ: **`1.0.0-beta.2` — ລຸ້ນທົດສອບ beta; API ອາດຈະປ່ຽນແປງຈົນກວ່າຈະເຖິງ `1.0.0`.** ໃບອະນຸຍາດ: MIT (`nqhed - Huy Ed. Nguyen`).
+ສະຖານະ: **`1.0.0-beta.3` — ລຸ້ນທົດສອບ beta; API ອາດຈະປ່ຽນແປງຈົນກວ່າຈະເຖິງ `1.0.0`.** ໃບອະນຸຍາດ: MIT (`nqhed - Huy Ed. Nguyen`).
 
 > **Note**
 > `@zealakit/pdf` ແມ່ນເຄື່ອງຈັກ PDF ແບບ dual-Wasm (`pdf_core_wasm.wasm` + `pdf_render_wasm.wasm`) ທີ່ບໍ່ມີ dependencies ໃນ runtime. ອະແດັບເຕີ UI ທັງ 4 (`@zealakit/pdf-react`, `@zealakit/pdf-vue`, `@zealakit/pdf-svelte`, `@zealakit/pdf-vanilla`) ໃຫ້ primitives headless ສຳລັບເບິ່ງຢ່າງດຽວ (`asChild`, ບໍ່ມີ CSS ເລີ່ມຕົ້ນ); ປຸ່ມ ແລະ ເຄື່ອງມືແກ້ໄຂແມ່ນສ້າງໃນແອັບຂອງທ່ານໂດຍໃຊ້ `@zealakit/pdf`.

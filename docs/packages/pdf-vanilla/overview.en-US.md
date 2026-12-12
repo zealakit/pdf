@@ -6,7 +6,7 @@
 
 Zero-style, view-only programmatic Vanilla DOM adapter (**9 tree-shakeable subpaths**) for `@zealakit/pdf`.
 
-Status: **`1.0.0-beta.2` — beta pre-release; APIs may change until `1.0.0`.** License: MIT (`nqhed - Huy Ed. Nguyen`).
+Status: **`1.0.0-beta.3` — beta pre-release; APIs may change until `1.0.0`.** License: MIT (`nqhed - Huy Ed. Nguyen`).
 
 > **Note**
 > `@zealakit/pdf-vanilla` is a view-only headless UI adapter. Interactive editing controls (redaction buttons, annotation drawing toolbars, form editors) belong in your application using `@zealakit/pdf` (`openPdf` + `applyEditsAndExport`).

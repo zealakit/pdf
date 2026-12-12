@@ -299,7 +299,7 @@ pub struct ApplyEditsOpts {
 
 fn parse_hex_rgb(hex: &str) -> (f64, f64, f64) {
     let clean = hex.trim().trim_start_matches('#');
-    if clean.len() >= 6 {
+    if clean.len() >= 6 && clean.is_ascii() {
         let r = u8::from_str_radix(&clean[0..2], 16).unwrap_or(0) as f64 / 255.0;
         let g = u8::from_str_radix(&clean[2..4], 16).unwrap_or(0) as f64 / 255.0;
         let b = u8::from_str_radix(&clean[4..6], 16).unwrap_or(0) as f64 / 255.0;
@@ -313,8 +313,9 @@ pub fn build_image_xobject(bytes: &[u8]) -> Result<(PdfObject, usize, usize), Pd
     if bytes.starts_with(&[0xFF, 0xD8]) {
         // JPEG SOF0/SOF2 dimension scan
         let mut i = 2usize;
-        let mut w = 100usize;
-        let mut h = 100usize;
+        let mut w = 0usize;
+        let mut h = 0usize;
+        let mut found_sof = false;
         while i + 9 < bytes.len() {
             if bytes[i] != 0xFF {
                 i += 1;
@@ -324,6 +325,7 @@ pub fn build_image_xobject(bytes: &[u8]) -> Result<(PdfObject, usize, usize), Pd
             if marker == 0xC0 || marker == 0xC2 {
                 h = usize::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
                 w = usize::from(u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]));
+                found_sof = true;
                 break;
             }
             if marker == 0xD8 || marker == 0xD9 || marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
@@ -334,6 +336,15 @@ pub fn build_image_xobject(bytes: &[u8]) -> Result<(PdfObject, usize, usize), Pd
             } else {
                 break;
             }
+        }
+        if !found_sof
+            || w == 0
+            || h == 0
+            || w > pdf_common::limits::DEFAULT_MAX_IMAGE_DIM
+            || h > pdf_common::limits::DEFAULT_MAX_IMAGE_DIM
+            || w.saturating_mul(h) > pdf_common::limits::DEFAULT_MAX_IMAGE_PIXELS
+        {
+            return Err(PdfWasmError::generate_spec_invalid("imageBytes"));
         }
         let mut d = BTreeMap::new();
         d.insert("Type".to_string(), PdfObject::Name("XObject".to_string()));

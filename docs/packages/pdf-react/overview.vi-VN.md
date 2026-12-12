@@ -6,7 +6,7 @@
 
 Bộ component React headless chỉ-xem (**9 subpath tối ưu tree-shaking**, hỗ trợ `asChild`, không kèm CSS mặc định) cho `@zealakit/pdf`.
 
-Trạng thái: **`1.0.0-beta.2` — bản thử nghiệm beta; API có thể thay đổi cho đến `1.0.0`.** Giấy phép: MIT (`nqhed - Huy Ed. Nguyen`).
+Trạng thái: **`1.0.0-beta.3` — bản thử nghiệm beta; API có thể thay đổi cho đến `1.0.0`.** Giấy phép: MIT (`nqhed - Huy Ed. Nguyen`).
 
 > **Note**
 > `@zealakit/pdf-react` là UI adapter headless chỉ-xem. Các công cụ chỉnh sửa tương tác (nút bôi đen, thanh vẽ chú thích, trình sửa biểu mẫu) thuộc về ứng dụng của bạn sử dụng `@zealakit/pdf` (`openPdf` + `applyEditsAndExport`).

@@ -6,7 +6,7 @@
 
 Bộ công cụ PDF viết bằng Rust/WebAssembly hiệu năng cao, không phụ thuộc runtime ngoài — chạy đồng nhất trên **Trình duyệt, Node.js (`>=20`), Bun, Edge** và **AI Agents**, đi kèm 4 bộ UI adapter không kèm style cho **React, Vue 3, Svelte 5 và Vanilla DOM**.
 
-Trạng thái: **`1.0.0-beta.2` — bản thử nghiệm beta; API có thể thay đổi cho đến `1.0.0`.** Giấy phép: MIT (`nqhed - Huy Ed. Nguyen`).
+Trạng thái: **`1.0.0-beta.3` — bản thử nghiệm beta; API có thể thay đổi cho đến `1.0.0`.** Giấy phép: MIT (`nqhed - Huy Ed. Nguyen`).
 
 > **Note**
 > `@zealakit/pdf` là engine PDF hai module Wasm (`pdf_core_wasm.wasm` + `pdf_render_wasm.wasm`) không có phụ thuộc runtime. Bốn UI adapter (`@zealakit/pdf-react`, `@zealakit/pdf-vue`, `@zealakit/pdf-svelte`, `@zealakit/pdf-vanilla`) cung cấp các primitive headless chỉ-xem (`asChild`, không CSS mặc định); các nút/công cụ chỉnh sửa do ứng dụng tự xây bằng `@zealakit/pdf`.

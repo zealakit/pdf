@@ -30,6 +30,18 @@ export function extractMdxFrontmatter(input: string): {
       body: normalized,
     };
   }
+  if (normalized.startsWith("---\n---\n")) {
+    return {
+      frontmatter: Object.create(null) as MdxFrontmatter,
+      body: normalized.slice(8),
+    };
+  }
+  if (normalized === "---\n---") {
+    return {
+      frontmatter: Object.create(null) as MdxFrontmatter,
+      body: "",
+    };
+  }
   const endIdx = normalized.indexOf("\n---\n", 4);
   const eofEnd =
     endIdx === -1 && normalized.endsWith("\n---")
@@ -65,9 +77,11 @@ export function extractMdxFrontmatter(input: string): {
 
     if (trimmed.startsWith("- ") && activeArrayKey !== null) {
       const existing = record[activeArrayKey];
-      const arr = Array.isArray(existing) ? [...existing] : [];
-      arr.push(unquoteYaml(trimmed.slice(2)));
-      record[activeArrayKey] = arr;
+      if (Array.isArray(existing)) {
+        (existing as string[]).push(unquoteYaml(trimmed.slice(2)));
+      } else {
+        record[activeArrayKey] = [unquoteYaml(trimmed.slice(2))];
+      }
       continue;
     }
 

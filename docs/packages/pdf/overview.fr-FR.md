@@ -6,7 +6,7 @@
 
 Analyseur, extracteur, éditeur, remplisseur de formulaires, générateur, signataire PAdES, convertisseur PDF/A-2b, rastériseur et `/tools` IA en Rust/Wasm sans dépendance pour navigateurs, Node.js (`>=20`), Bun et runtimes Edge.
 
-Statut : **`1.0.0-beta.2` — pré-version bêta ; les API peuvent changer jusqu'à `1.0.0`.** Licence : MIT (`nqhed - Huy Ed. Nguyen`).
+Statut : **`1.0.0-beta.3` — pré-version bêta ; les API peuvent changer jusqu'à `1.0.0`.** Licence : MIT (`nqhed - Huy Ed. Nguyen`).
 
 > **Note**
 > `@zealakit/pdf` conserve `"dependencies": {}` sans aucune globale DOM du navigateur et isole le rastériseur `tiny-skia` dans `@zealakit/pdf/render` afin que les charges texte et IA ne téléchargent jamais `pdf_render_wasm.wasm`.

@@ -36,7 +36,11 @@ const FORBIDDEN_PROP_KEYS = new Set([
   "formaction",
 ]);
 
-function parseJsxProps(rawProps: string): MdxComponentProps {
+function parseJsxProps(
+  rawProps: string,
+  expressionPolicy: MdxExpressionPolicy,
+  warnings: string[],
+): MdxComponentProps {
   const props: Record<string, string | number | boolean> = Object.create(
     null,
   ) as Record<string, string | number | boolean>;
@@ -59,7 +63,22 @@ function parseJsxProps(rawProps: string): MdxComponentProps {
         if (expr === "true") props[key] = true;
         else if (expr === "false") props[key] = false;
         else if (/^-?\d+(?:\.\d+)?$/.test(expr)) props[key] = Number(expr);
-        else props[key] = expr;
+        else {
+          if (expressionPolicy === "reject") {
+            throw new PdfError(
+              "PDF4004_GENERATE_SPEC_INVALID",
+              "parse",
+              `MDX JSX prop expression "{${expr}}" is rejected under expressionPolicy: 'reject'.`,
+              false,
+            );
+          }
+          warnings.push(
+            `Handled non-executable MDX prop expression on ${key}: {${expr.slice(0, 48)}}`,
+          );
+          if (expressionPolicy === "inert-text") {
+            props[key] = expr;
+          }
+        }
       } else {
         props[key] = true;
       }
@@ -67,6 +86,64 @@ function parseJsxProps(rawProps: string): MdxComponentProps {
     match = propRe.exec(rawProps);
   }
   return props;
+}
+
+function handleInlineExpressions(
+  line: string,
+  expressionPolicy: MdxExpressionPolicy,
+  warnings: string[],
+): string {
+  // Scan outside inline code spans (`...`) for unescaped `{...}` expressions.
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === "`") {
+      let tickCount = 1;
+      while (i + tickCount < line.length && line[i + tickCount] === "`") {
+        tickCount++;
+      }
+      const ticks = "`".repeat(tickCount);
+      const end = line.indexOf(ticks, i + tickCount);
+      if (end !== -1) {
+        out += line.slice(i, end + tickCount);
+        i = end + tickCount;
+        continue;
+      }
+      out += ticks;
+      i += tickCount;
+      continue;
+    }
+    if (line[i] === "\\" && i + 1 < line.length) {
+      out += line.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (line[i] === "{") {
+      const closeIdx = line.indexOf("}", i + 1);
+      if (closeIdx !== -1 && !line.slice(i + 1, closeIdx).includes("`")) {
+        const rawExpr = line.slice(i, closeIdx + 1);
+        if (expressionPolicy === "reject") {
+          throw new PdfError(
+            "PDF4004_GENERATE_SPEC_INVALID",
+            "parse",
+            "MDX inline JSX expressions are rejected under expressionPolicy: 'reject'.",
+            false,
+          );
+        }
+        warnings.push(
+          `Handled non-executable MDX inline expression: ${rawExpr.slice(0, 48)}`,
+        );
+        if (expressionPolicy === "inert-text") {
+          out += rawExpr;
+        }
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    out += line[i] ?? "";
+    i++;
+  }
+  return out;
 }
 
 export function parseMdxAst(
@@ -103,6 +180,7 @@ export function parseMdxAst(
     }
   };
 
+  const singleLineTagRe = /^<([A-Z][A-Za-z0-9._-]*)([^>]*?)>([\s\S]*?)<\/\1>$/;
   const openTagRe = /^<([A-Z][A-Za-z0-9._-]*)([^>]*?)(\/?)>$/;
   const closeTagRe = /^<\/([A-Z][A-Za-z0-9._-]*)>$/;
   const esmRe = /^(?:import|export)\s+/;
@@ -179,13 +257,48 @@ export function parseMdxAst(
       }
     }
 
+    const singleMatch = singleLineTagRe.exec(trimmed);
+    if (singleMatch !== null) {
+      flushMd();
+      const name = singleMatch[1] ?? "";
+      const rawProps = singleMatch[2] ?? "";
+      const innerRaw = singleMatch[3] ?? "";
+      const props = parseJsxProps(
+        rawProps,
+        options.expressionPolicy,
+        options.warnings,
+      );
+      const innerProcessed = handleInlineExpressions(
+        innerRaw,
+        options.expressionPolicy,
+        options.warnings,
+      );
+      pushNode({
+        kind: "component",
+        node: {
+          name,
+          props,
+          children:
+            innerProcessed.trim().length > 0
+              ? [{ kind: "markdown", content: innerProcessed }]
+              : [],
+          rawText: innerProcessed,
+        },
+      });
+      continue;
+    }
+
     const openMatch = openTagRe.exec(trimmed);
     if (openMatch !== null) {
       flushMd();
       const name = openMatch[1] ?? "";
       const rawProps = openMatch[2] ?? "";
       const selfClosing = openMatch[3] === "/";
-      const props = parseJsxProps(rawProps);
+      const props = parseJsxProps(
+        rawProps,
+        options.expressionPolicy,
+        options.warnings,
+      );
       if (selfClosing) {
         pushNode({
           kind: "component",
@@ -228,11 +341,16 @@ export function parseMdxAst(
       continue;
     }
 
+    const processedLine = handleInlineExpressions(
+      line,
+      options.expressionPolicy,
+      options.warnings,
+    );
     const top = stack[stack.length - 1];
     if (top) {
-      top.rawLines.push(line);
+      top.rawLines.push(processedLine);
     }
-    mdBuffer.push(line);
+    mdBuffer.push(processedLine);
   }
 
   flushMd();

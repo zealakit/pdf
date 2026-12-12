@@ -148,6 +148,7 @@ async function ensureRenderWasm(): Promise<RenderWasmExports> {
             instance = (
               await WebAssembly.instantiateStreaming(resp.clone(), {})
             ).instance;
+            void resp.body?.cancel().catch(() => undefined);
           } catch {
             instance = (
               await WebAssembly.instantiate(await resp.arrayBuffer(), {})

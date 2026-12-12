@@ -6,7 +6,7 @@
 
 ブラウザ、Node.js (`>=20`)、Bun、Edge ランタイム向けの、依存関係ゼロの Rust/Wasm 製 PDF パーサー、抽出器、編集ツール、フォーム入力、ジェネレーター、PAdES 署名、PDF/A-2b コンバーター、ラスタライザー、および AI `/tools`。
 
-ステータス: **`1.0.0-beta.2` — ベータ版プレリリース；`1.0.0` までは API が変更される可能性があります。** ライセンス: MIT (`nqhed - Huy Ed. Nguyen`)。
+ステータス: **`1.0.0-beta.3` — ベータ版プレリリース；`1.0.0` までは API が変更される可能性があります。** ライセンス: MIT (`nqhed - Huy Ed. Nguyen`)。
 
 > **Note**
 > `@zealakit/pdf` はブラウザの DOM グローバルなしで `"dependencies": {}` を維持し、`tiny-skia` ラスタライザーを `@zealakit/pdf/render` に分離しているため、テキストや AI のワークロードが `pdf_render_wasm.wasm` をダウンロードすることはありません。

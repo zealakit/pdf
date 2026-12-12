@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "zealakit-pdf"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "zealakit-pdf-common",
  "zealakit-pdf-core",
@@ -434,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "zealakit-pdf-common"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "zealakit-pdf-core"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "aes",
  "cbc",
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "zealakit-pdf-render"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "image-webp",
  "jpeg-encoder",

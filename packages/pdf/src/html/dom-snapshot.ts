@@ -140,7 +140,7 @@ async function resolveImageUrl(
   resolvedImages: Record<string, number[]>,
   budget?: { assets: number; totalBytes: number },
 ): Promise<boolean> {
-  if (resolvedImages[rawSrc] !== undefined) {
+  if (Object.hasOwn(resolvedImages, rawSrc)) {
     return true;
   }
   const safeUrl = isSafeAssetUrl(rawSrc, baseUrl);
@@ -407,19 +407,31 @@ export async function checkHtmlStringAssets(
   readonly resolvedImages: Readonly<Record<string, number[]>>;
 }> {
   const warnings: HtmlAssetWarning[] = [];
-  const resolvedImages: Record<string, number[]> = {};
+  const resolvedImages: Record<string, number[]> = Object.create(
+    null,
+  ) as Record<string, number[]>;
   if (options.preloadedAssets !== undefined) {
+    let preloadedBytes = 0;
     for (const [key, bytes] of Object.entries(options.preloadedAssets)) {
-      if (bytes.byteLength > 0 && bytes.byteLength <= 4_194_304) {
+      if (key === "__proto__" || key === "constructor" || key === "prototype") {
+        continue;
+      }
+      if (
+        bytes.byteLength > 0 &&
+        bytes.byteLength <= 4_194_304 &&
+        preloadedBytes + bytes.byteLength <= DEFAULT_MAX_TOTAL_ASSET_BYTES
+      ) {
+        preloadedBytes += bytes.byteLength;
         resolvedImages[key] = Array.from(bytes);
       }
     }
   }
   const policy = options.onAssetError ?? "placeholder";
   const budget = { assets: 0, totalBytes: 0 };
-  const imgSrcRe = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+  const imgSrcRe =
+    /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
   for (const match of html.matchAll(imgSrcRe)) {
-    const src = match[1] ?? match[2] ?? "";
+    const src = match[1] ?? match[2] ?? match[3] ?? "";
     if (src) {
       await resolveImageUrl(
         src,

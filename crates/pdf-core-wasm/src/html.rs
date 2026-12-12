@@ -192,7 +192,10 @@ fn tokenize_html(html: &str) -> Vec<HtmlToken> {
             let self_closing = raw_tag.ends_with('/');
             let clean = raw_tag.trim_end_matches('/').trim();
             let (name, attr_str) = match clean.find(char::is_whitespace) {
-                Some(sp) => (&clean[..sp], &clean[sp + 1..]),
+                Some(sp) => {
+                    let ws_len = clean[sp..].chars().next().map_or(0, char::len_utf8);
+                    (&clean[..sp], &clean[sp + ws_len..])
+                }
                 None => (clean, ""),
             };
             let lname = name.to_ascii_lowercase();
@@ -811,14 +814,14 @@ fn map_node_to_blocks_depth(
                                 .and_then(|a| a.get("colspan"))
                                 .and_then(|s| s.parse::<usize>().ok())
                                 .unwrap_or(1)
-                                .max(1);
+                                .clamp(1, 256);
                             let rowspan = cell
                                 .attrs
                                 .as_ref()
                                 .and_then(|a| a.get("rowspan"))
                                 .and_then(|s| s.parse::<usize>().ok())
                                 .unwrap_or(1)
-                                .max(1);
+                                .clamp(1, 1024);
                             cells.push(txt.trim().to_string());
                             next_rowspans.push(rowspan.saturating_sub(1));
                             col_idx += 1;

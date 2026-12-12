@@ -6,6 +6,9 @@ export function isBlockedPrivateHost(hostname: string): boolean {
   if (
     lower === "localhost" ||
     lower.endsWith(".localhost") ||
+    lower === "metadata.google.internal" ||
+    lower.endsWith(".internal") ||
+    lower.endsWith(".local") ||
     lower === "::" ||
     lower === "::1" ||
     lower === "0.0.0.0"
@@ -13,7 +16,11 @@ export function isBlockedPrivateHost(hostname: string): boolean {
     return true;
   }
   if (lower.includes(":")) {
-    if (/^(?:f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/.test(lower)) {
+    if (
+      /^(?:f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:|ff[0-9a-f]{2}:|64:ff9b:|2002:)/i.test(
+        lower,
+      )
+    ) {
       return true;
     }
     const v4MappedDotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
@@ -53,6 +60,9 @@ export function isBlockedPrivateHost(hostname: string): boolean {
     return true;
   }
   if (a === 192 && b === 168) {
+    return true;
+  }
+  if (a >= 224) {
     return true;
   }
   return false;

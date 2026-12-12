@@ -17,18 +17,32 @@ for (const sub of ["packages", "examples"]) {
 const localLinks = [];
 for (const p of manifests) {
   const pkg = JSON.parse(readFileSync(p, "utf8"));
-  for (const sec of ["dependencies", "devDependencies", "peerDependencies"]) {
+  for (const sec of [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+  ]) {
     const deps = pkg[sec] ?? {};
     for (const [name, ver] of Object.entries(deps)) {
-      if (typeof ver === "string" && ver.startsWith("link:")) {
+      if (
+        typeof ver === "string" &&
+        (ver.startsWith("link:") ||
+          ver.startsWith("file:") ||
+          ver.startsWith("portal:"))
+      ) {
         localLinks.push(`${path.relative(root, p)} -> ${sec}.${name}: ${ver}`);
       }
     }
   }
 }
 
+if (localLinks.length > 0) {
+  console.error(
+    `check-local-engine: ${localLinks.length} pre-publish local link(s):\n${localLinks.join("\n")}`,
+  );
+  process.exit(1);
+}
 console.log(
-  localLinks.length === 0
-    ? "check-local-engine: no local link: dependencies present."
-    : `check-local-engine: ${localLinks.length} pre-publish local link(s):\n${localLinks.join("\n")}`,
+  "check-local-engine: no local link:/file:/portal: dependencies present.",
 );

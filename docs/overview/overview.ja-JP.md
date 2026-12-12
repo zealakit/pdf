@@ -6,7 +6,7 @@
 
 **ブラウザ、Node.js (`>=20`)、Bun、Edge ランタイム、AI Agents** 向けの高速・依存関係ゼロの Rust/WebAssembly PDF ツールキット。**React、Vue 3、Svelte 5、Vanilla DOM** 向けのヘッドレス UI アダプターも提供します。
 
-ステータス: **`1.0.0-beta.2` — ベータ版プレリリース；`1.0.0` までは API が変更される可能性があります。** ライセンス: MIT (`nqhed - Huy Ed. Nguyen`)。
+ステータス: **`1.0.0-beta.3` — ベータ版プレリリース；`1.0.0` までは API が変更される可能性があります。** ライセンス: MIT (`nqhed - Huy Ed. Nguyen`)。
 
 > **Note**
 > `@zealakit/pdf` はランタイム依存関係ゼロのデュアル Wasm PDF エンジン（`pdf_core_wasm.wasm` + `pdf_render_wasm.wasm`）です。4 つの UI アダプター（`@zealakit/pdf-react`、`@zealakit/pdf-vue`、`@zealakit/pdf-svelte`、`@zealakit/pdf-vanilla`）は閲覧専用のヘッドレスプリミティブ（`asChild`、デフォルト CSS なし）を提供し、対話的な編集コントロールは `@zealakit/pdf` を用いてアプリ側で実装します。

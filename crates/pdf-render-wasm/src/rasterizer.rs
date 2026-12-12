@@ -234,7 +234,7 @@ fn intersect_boxes(a: PdfBox, b: PdfBox) -> PdfBox {
 fn parse_bg_color(bg: Option<&str>) -> Color {
     match bg {
         Some("transparent") => Color::TRANSPARENT,
-        Some(hex) if hex.starts_with('#') && hex.len() >= 7 => {
+        Some(hex) if hex.starts_with('#') && hex.len() >= 7 && hex.is_ascii() => {
             let r = u8::from_str_radix(&hex[1..3], 16).unwrap_or(255);
             let g = u8::from_str_radix(&hex[3..5], 16).unwrap_or(255);
             let b = u8::from_str_radix(&hex[5..7], 16).unwrap_or(255);
@@ -461,14 +461,32 @@ fn decode_image_xobject(
     });
 
     if filter_name == Some("DCTDecode") {
-        let mut decoder = JpegDecoder::new(zune_jpeg::zune_core::bytestream::ZCursor::new(raw_data));
+        let jpeg_opts = zune_jpeg::zune_core::options::DecoderOptions::default()
+            .set_max_width(pdf_common::limits::DEFAULT_MAX_IMAGE_DIM)
+            .set_max_height(pdf_common::limits::DEFAULT_MAX_IMAGE_DIM);
+        let mut decoder = JpegDecoder::new_with_options(
+            zune_jpeg::zune_core::bytestream::ZCursor::new(raw_data),
+            jpeg_opts,
+        );
         if let Ok(pixels) = decoder.decode() {
             if let Some(info) = decoder.info() {
                 let iw = u32::from(info.width);
                 let ih = u32::from(info.height);
-                let comps = pixels.len() / ((iw * ih).max(1) as usize);
-                let mut rgba = vec![255u8; (iw * ih * 4) as usize];
-                for i in 0..(iw * ih) as usize {
+                let px_total = (iw as usize).saturating_mul(ih as usize);
+                if iw == 0
+                    || ih == 0
+                    || px_total > pdf_common::limits::DEFAULT_MAX_IMAGE_PIXELS
+                {
+                    return None;
+                }
+                let rgba_len = px_total.saturating_mul(4);
+                *total_decompressed = total_decompressed.saturating_add(rgba_len);
+                if *total_decompressed > limits.max_total_decompressed_bytes {
+                    return None;
+                }
+                let comps = pixels.len() / px_total.max(1);
+                let mut rgba = vec![255u8; rgba_len];
+                for i in 0..px_total {
                     let dst = i * 4;
                     if comps >= 3 {
                         rgba[dst] = pixels[i * comps];
@@ -502,14 +520,24 @@ fn decode_image_xobject(
             rgba[i * 4 + 1] = v;
             rgba[i * 4 + 2] = v;
         }
+    } else if cs == Some("DeviceCMYK") && decoded.len() >= px_count * 4 {
+        for i in 0..px_count {
+            let c = f32::from(decoded[i * 4]) / 255.0;
+            let m = f32::from(decoded[i * 4 + 1]) / 255.0;
+            let y = f32::from(decoded[i * 4 + 2]) / 255.0;
+            let k = f32::from(decoded[i * 4 + 3]) / 255.0;
+            rgba[i * 4] = ((1.0 - c) * (1.0 - k) * 255.0).round() as u8;
+            rgba[i * 4 + 1] = ((1.0 - m) * (1.0 - k) * 255.0).round() as u8;
+            rgba[i * 4 + 2] = ((1.0 - y) * (1.0 - k) * 255.0).round() as u8;
+        }
+    } else if decoded.len() >= px_count * 4 {
+        rgba.copy_from_slice(&decoded[..px_count * 4]);
     } else if decoded.len() >= px_count * 3 {
         for i in 0..px_count {
             rgba[i * 4] = decoded[i * 3];
             rgba[i * 4 + 1] = decoded[i * 3 + 1];
             rgba[i * 4 + 2] = decoded[i * 3 + 2];
         }
-    } else if decoded.len() >= px_count * 4 {
-        rgba.copy_from_slice(&decoded[..px_count * 4]);
     } else {
         return None;
     }

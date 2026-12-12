@@ -14,9 +14,13 @@ const CRATE_ORDER = [
 ];
 
 const failures = [];
+const expectedVersion = JSON.parse(
+  readFileSync(path.join(root, "package.json"), "utf8"),
+).version;
+const escapedVersion = expectedVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const rootCargo = readFileSync(path.join(root, "Cargo.toml"), "utf8");
-if (!/version\s*=\s*"1\.0\.0-beta\.2"/.test(rootCargo)) {
-  failures.push("root Cargo.toml version must be pinned to 1.0.0-beta.2");
+if (!new RegExp(`version\\s*=\\s*"${escapedVersion}"`).test(rootCargo)) {
+  failures.push(`root Cargo.toml version must be pinned to ${expectedVersion}`);
 }
 
 for (const crate of CRATE_ORDER) {
@@ -50,10 +54,10 @@ for (const crate of CRATE_ORDER) {
   for (const line of toml.split("\n")) {
     if (
       line.includes('path = "../') &&
-      !line.includes('version = "1.0.0-beta.2"')
+      !line.includes(`version = "${expectedVersion}"`)
     ) {
       failures.push(
-        `${crate.name}: path dependency missing explicit version = "1.0.0-beta.2": ${line.trim()}`,
+        `${crate.name}: path dependency missing explicit version = "${expectedVersion}": ${line.trim()}`,
       );
     }
   }

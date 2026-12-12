@@ -1,9 +1,10 @@
 {
-  "version": "1.0.0-beta.2",
+  "version": "1.0.0-beta.3",
   "ceilingsGzBytes": {
     "packages/pdf/dist/index.js": 24576,
     "packages/pdf/dist/html/index.js": 14336,
     "packages/pdf/dist/markdown/index.js": 12288,
+    "packages/pdf/dist/mdx/index.js": 14336,
     "packages/pdf/dist/latex/index.js": 14336,
     "packages/pdf/dist/diff/index.js": 12288,
     "packages/pdf/dist/sign/index.js": 12288,
@@ -15,5 +16,21 @@
     "packages/pdf-vue/dist/index.js": 25600,
     "packages/pdf-svelte/dist/index.js": 25600
   },
-  "optionalSubpathMaxGzBytes": 12288
+  "optionalSubpathMaxGzBytes": 12288,
+  "lastMeasuredGzBytes": {
+    "packages/pdf/dist/index.js": 413,
+    "packages/pdf/dist/html/index.js": 1969,
+    "packages/pdf/dist/markdown/index.js": 2637,
+    "packages/pdf/dist/mdx/index.js": 2847,
+    "packages/pdf/dist/latex/index.js": 3098,
+    "packages/pdf/dist/diff/index.js": 594,
+    "packages/pdf/dist/sign/index.js": 4770,
+    "packages/pdf/dist/tools/index.js": 7684,
+    "packages/pdf/wasm/pdf_core_wasm.wasm": 592168,
+    "packages/pdf/wasm/pdf_render_wasm.wasm": 771578,
+    "packages/pdf-vanilla/dist/index.js": 726,
+    "packages/pdf-react/dist/index.js": 162,
+    "packages/pdf-vue/dist/index.js": 1441,
+    "packages/pdf-svelte/dist/index.js": 142
+  }
 }

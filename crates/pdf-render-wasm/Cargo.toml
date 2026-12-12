@@ -17,8 +17,8 @@ name = "pdf_render_wasm"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pdf-common = { package = "zealakit-pdf-common", version = "1.0.0-beta.2", path = "../pdf-common" }
-pdf-core-wasm = { package = "zealakit-pdf-core", version = "1.0.0-beta.2", path = "../pdf-core-wasm" }
+pdf-common = { package = "zealakit-pdf-common", version = "1.0.0-beta.3", path = "../pdf-common" }
+pdf-core-wasm = { package = "zealakit-pdf-core", version = "1.0.0-beta.3", path = "../pdf-core-wasm" }
 serde.workspace = true
 serde_json.workspace = true
 tiny-skia = { version = "0.12.0", default-features = false, features = [

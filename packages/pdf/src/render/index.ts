@@ -66,6 +66,7 @@ type RenderWasmExports = {
   readonly alloc_bytes: (len: number) => number;
   readonly dealloc_bytes: (ptr: number, len: number) => void;
   readonly result_header_ptr: () => number;
+  readonly shrink_last_output?: (thresholdBytes: number) => void;
   readonly pdf_render_page: (
     pdfPtr: number,
     pdfLen: number,
@@ -87,6 +88,12 @@ export function registerPdfRasterizerAdapter(
   adapter: PdfRasterizerAdapter | null,
 ): void {
   registeredAdapter = adapter;
+}
+
+export function disposeRenderWasm(): void {
+  renderExports = null;
+  renderInitPromise = null;
+  lastRenderSource = undefined;
 }
 
 async function ensureRenderWasm(): Promise<RenderWasmExports> {
@@ -136,8 +143,22 @@ async function ensureRenderWasm(): Promise<RenderWasmExports> {
             true,
           );
         }
-        instance = (await WebAssembly.instantiate(await resp.arrayBuffer(), {}))
-          .instance;
+        if (typeof WebAssembly.instantiateStreaming === "function") {
+          try {
+            instance = (
+              await WebAssembly.instantiateStreaming(resp.clone(), {})
+            ).instance;
+            void resp.body?.cancel().catch(() => undefined);
+          } catch {
+            instance = (
+              await WebAssembly.instantiate(await resp.arrayBuffer(), {})
+            ).instance;
+          }
+        } else {
+          instance = (
+            await WebAssembly.instantiate(await resp.arrayBuffer(), {})
+          ).instance;
+        }
       }
     }
     renderExports = instance.exports as unknown as RenderWasmExports;
@@ -177,6 +198,14 @@ function withAlloc(
 ): void {
   const len = bytes.byteLength;
   const ptr = len > 0 ? exp.alloc_bytes(len) : 0;
+  if (len > 0 && ptr === 0) {
+    throw new PdfError(
+      "PDF1002_INPUT_TOO_LARGE",
+      "runtime",
+      `Wasm render allocation failed for ${len} bytes.`,
+      false,
+    );
+  }
   try {
     if (len > 0) {
       new Uint8Array(exp.memory.buffer, ptr, len).set(bytes);
@@ -241,43 +270,47 @@ export async function renderPage(
 
     let outBytes: Uint8Array = new Uint8Array(0);
     let metaText = "{}";
-    withAlloc(exp, pdfBytes, (pPtr, pLen) => {
-      withAlloc(exp, optsBytes, (oPtr, oLen) => {
-        exp.pdf_render_page(pPtr, pLen, pageIndex, oPtr, oLen);
-        const hdrPtr = exp.result_header_ptr();
-        const view = new DataView(exp.memory.buffer, hdrPtr, 20);
-        const status = view.getUint32(0, true);
-        const outPtr = view.getUint32(4, true);
-        const outLen = view.getUint32(8, true);
-        const metaPtr = view.getUint32(12, true);
-        const metaLen = view.getUint32(16, true);
-        metaText = textDecoder.decode(
-          metaLen > 0
-            ? new Uint8Array(exp.memory.buffer, metaPtr, metaLen).slice()
-            : new Uint8Array(0),
-        );
-        if (status !== 0) {
-          const err = JSON.parse(metaText) as {
-            readonly code: PdfErrorCode;
-            readonly domain: PdfDomain;
-            readonly recoverable: boolean;
-            readonly message: string;
-            readonly details?: Readonly<Record<string, unknown>> | undefined;
-          };
-          throw new PdfError(
-            err.code,
-            err.domain,
-            err.message,
-            err.recoverable,
-            err.details ?? {},
+    try {
+      withAlloc(exp, pdfBytes, (pPtr, pLen) => {
+        withAlloc(exp, optsBytes, (oPtr, oLen) => {
+          exp.pdf_render_page(pPtr, pLen, pageIndex, oPtr, oLen);
+          const hdrPtr = exp.result_header_ptr();
+          const view = new DataView(exp.memory.buffer, hdrPtr, 20);
+          const status = view.getUint32(0, true);
+          const outPtr = view.getUint32(4, true);
+          const outLen = view.getUint32(8, true);
+          const metaPtr = view.getUint32(12, true);
+          const metaLen = view.getUint32(16, true);
+          metaText = textDecoder.decode(
+            metaLen > 0
+              ? new Uint8Array(exp.memory.buffer, metaPtr, metaLen).slice()
+              : new Uint8Array(0),
           );
-        }
-        outBytes =
-          outLen > 0
-            ? new Uint8Array(exp.memory.buffer, outPtr, outLen).slice()
-            : new Uint8Array(0);
+          if (status !== 0) {
+            const err = JSON.parse(metaText) as {
+              readonly code: PdfErrorCode;
+              readonly domain: PdfDomain;
+              readonly recoverable: boolean;
+              readonly message: string;
+              readonly details?: Readonly<Record<string, unknown>> | undefined;
+            };
+            throw new PdfError(
+              err.code,
+              err.domain,
+              err.message,
+              err.recoverable,
+              err.details ?? {},
+            );
+          }
+          outBytes =
+            outLen > 0
+              ? new Uint8Array(exp.memory.buffer, outPtr, outLen).slice()
+              : new Uint8Array(0);
+        });
       });
-    });
+    } finally {
+      exp.shrink_last_output?.(4 * 1024 * 1024);
+    }
 
     if (options?.signal?.aborted) {
       throw new PdfError("PDF1005_ABORTED", "render", "Render aborted.", true);

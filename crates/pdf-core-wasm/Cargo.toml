@@ -17,7 +17,7 @@ name = "pdf_core_wasm"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pdf-common = { package = "zealakit-pdf-common", version = "1.0.0-beta.2", path = "../pdf-common" }
+pdf-common = { package = "zealakit-pdf-common", version = "1.0.0-beta.3", path = "../pdf-common" }
 serde.workspace = true
 serde_json.workspace = true
 flate2 = { version = "1.0", default-features = false, features = [

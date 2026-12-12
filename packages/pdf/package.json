@@ -1,6 +1,6 @@
 {
   "name": "@zealakit/pdf",
-  "version": "1.0.0-beta.2",
+  "version": "1.0.0-beta.3",
   "private": false,
   "type": "module",
   "sideEffects": false,
@@ -52,6 +52,17 @@
       "node": "./dist/markdown/node.js",
       "bun": "./dist/markdown/node.js",
       "default": "./dist/markdown/index.js"
+    },
+    "./mdx": {
+      "types": "./dist/mdx/index.d.ts",
+      "browser": "./dist/mdx/browser.js",
+      "node": "./dist/mdx/node.js",
+      "bun": "./dist/mdx/node.js",
+      "default": "./dist/mdx/index.js"
+    },
+    "./lazy": {
+      "types": "./dist/lazy.d.ts",
+      "default": "./dist/lazy.js"
     },
     "./latex": {
       "types": "./dist/latex/index.d.ts",

@@ -210,7 +210,7 @@ export type MarkdownToPdfReport = {
 function parseInlineMarkdownRuns(line: string): readonly PdfTextRun[] {
   const runs: PdfTextRun[] = [];
   const tokenRe =
-    /(\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*]+\*|_[^_]+_|`[^`]+`|\[((?:\\\]|[^\]])+)\]\(([^)]+)\))/g;
+    /(`[^`]+`|\*\*[^*`]+\*\*|__[^_`]+__|~~[^~`]+~~|\*[^*`]+\*|_[^_`]+_|\[((?:\\\]|[^\]])+)\]\(([^)]+)\))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null = tokenRe.exec(line);
   while (match !== null) {
@@ -263,7 +263,9 @@ function parseInlineMarkdownRuns(line: string): readonly PdfTextRun[] {
   return runs.length > 0 ? runs : [{ text: line }];
 }
 
-function parseMarkdownToBlocks(markdown: string): readonly PdfBlockSpec[] {
+export function parseMarkdownToBlocks(
+  markdown: string,
+): readonly PdfBlockSpec[] {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
   const blocks: PdfBlockSpec[] = [];
   let i = 0;
@@ -386,7 +388,7 @@ function parseMarkdownToBlocks(markdown: string): readonly PdfBlockSpec[] {
       if (
         cur.length === 0 ||
         cur.startsWith("```") ||
-        cur.startsWith("#") ||
+        /^#{1,6}\s+/.test(cur) ||
         cur.startsWith(">") ||
         /^(-{3,}|\*{3,}|_{3,})$/.test(cur) ||
         /^([-*+]\s+|\d+\.\s+)/.test(cur)
@@ -394,6 +396,10 @@ function parseMarkdownToBlocks(markdown: string): readonly PdfBlockSpec[] {
         break;
       }
       paraLines.push(cur);
+      i++;
+    }
+    if (paraLines.length === 0) {
+      paraLines.push(trimmed);
       i++;
     }
     const paraText = paraLines.join(" ");

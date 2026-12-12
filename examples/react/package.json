@@ -1,6 +1,6 @@
 {
   "name": "@zealakit/pdf-react-example",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.3",
   "private": true,
   "type": "module",
   "author": "nqhed - Huy Ed. Nguyen",
@@ -14,7 +14,8 @@
     "@zealakit/pdf": "workspace:*",
     "@zealakit/pdf-react": "workspace:*",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "@zealakit/ui-engine": "^1.0.0-beta.3"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",

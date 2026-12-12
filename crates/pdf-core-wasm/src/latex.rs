@@ -542,6 +542,15 @@ fn expand_user_macros(
                         total_expansions,
                         max_expansions,
                     )?;
+                    if out.len().saturating_add(expanded.len())
+                        > pdf_common::limits::DEFAULT_MAX_MACRO_EXPANDED_BYTES
+                    {
+                        return Err(PdfWasmError::latex_compile_failed(
+                            "Macro expansion output exceeded maxMacroExpandedBytes",
+                            1,
+                            1,
+                        ));
+                    }
                     out.push_str(&expanded);
                     i = cursor;
                     continue;
@@ -639,6 +648,23 @@ fn parse_inline_latex_runs(
     diagnostics: &mut Vec<LatexDiagnosticOut>,
     warnings: &mut Vec<PaginationWarning>,
 ) -> Result<Vec<PdfTextRunInput>, PdfWasmError> {
+    parse_inline_latex_runs_depth(src, strict_mode, diagnostics, warnings, 0)
+}
+
+fn parse_inline_latex_runs_depth(
+    src: &str,
+    strict_mode: bool,
+    diagnostics: &mut Vec<LatexDiagnosticOut>,
+    warnings: &mut Vec<PaginationWarning>,
+    depth: usize,
+) -> Result<Vec<PdfTextRunInput>, PdfWasmError> {
+    if depth >= pdf_common::limits::DEFAULT_MAX_RECURSION_DEPTH {
+        return Ok(if src.is_empty() {
+            Vec::new()
+        } else {
+            vec![make_plain_run(src)]
+        });
+    }
     let mut runs: Vec<PdfTextRunInput> = Vec::new();
     let mut buf = String::new();
     let mut i = 0usize;
@@ -747,7 +773,7 @@ fn parse_inline_latex_runs(
                 "textbf" | "textit" | "emph" | "underline" | "texttt" => {
                     if let Some((arg, after)) = read_braced_arg(src, end) {
                         flush_buf(&mut buf, &mut runs);
-                        let nested = parse_inline_latex_runs(&arg, strict_mode, diagnostics, warnings)?;
+                        let nested = parse_inline_latex_runs_depth(&arg, strict_mode, diagnostics, warnings, depth + 1)?;
                         for mut nr in nested {
                             match cmd {
                                 "textbf" => nr.bold = Some(true),
@@ -766,7 +792,7 @@ fn parse_inline_latex_runs(
                     if let Some((color, after_c)) = read_braced_arg(src, end) {
                         if let Some((arg, after)) = read_braced_arg(src, after_c) {
                             flush_buf(&mut buf, &mut runs);
-                            let nested = parse_inline_latex_runs(&arg, strict_mode, diagnostics, warnings)?;
+                            let nested = parse_inline_latex_runs_depth(&arg, strict_mode, diagnostics, warnings, depth + 1)?;
                             for mut nr in nested {
                                 nr.color = Some(color.clone());
                                 runs.push(nr);
@@ -790,7 +816,7 @@ fn parse_inline_latex_runs(
                                 });
                                 None
                             };
-                            let nested = parse_inline_latex_runs(&label, strict_mode, diagnostics, warnings)?;
+                            let nested = parse_inline_latex_runs_depth(&label, strict_mode, diagnostics, warnings, depth + 1)?;
                             for mut nr in nested {
                                 if safe_url.is_some() {
                                     nr.underline = Some(true);

@@ -1,6 +1,6 @@
 {
   "name": "@zealakit/pdf-vanilla",
-  "version": "1.0.0-beta.2",
+  "version": "1.0.0-beta.3",
   "private": false,
   "type": "module",
   "sideEffects": false,
@@ -76,14 +76,14 @@
   },
   "dependencies": {},
   "peerDependencies": {
-    "@zealakit/pdf": "^1.0.0-beta.2",
-    "@zealakit/ui-engine": "^1.0.0-beta.2"
+    "@zealakit/pdf": "^1.0.0-beta.3",
+    "@zealakit/ui-engine": "^1.0.0-beta.3"
   },
   "devDependencies": {
     "@zealakit/pdf": "workspace:*",
     "@zealakit/pdf-conformance": "workspace:*",
     "@zealakit/pdf-ui-core": "workspace:*",
-    "@zealakit/ui-engine": "^1.0.0-beta.2",
+    "@zealakit/ui-engine": "^1.0.0-beta.3",
     "happy-dom": "^21.0.4"
   },
   "scripts": {

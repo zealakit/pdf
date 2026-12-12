@@ -25,6 +25,7 @@ if (existsSync(pdfRootIndex)) {
     "./render",
     "./html",
     "./markdown",
+    "./mdx",
     "./latex",
     "./session",
     "./diff",

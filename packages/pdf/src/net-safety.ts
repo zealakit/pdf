@@ -6,6 +6,9 @@ export function isBlockedPrivateHost(hostname: string): boolean {
   if (
     lower === "localhost" ||
     lower.endsWith(".localhost") ||
+    lower === "metadata.google.internal" ||
+    lower.endsWith(".internal") ||
+    lower.endsWith(".local") ||
     lower === "::" ||
     lower === "::1" ||
     lower === "0.0.0.0"
@@ -13,7 +16,11 @@ export function isBlockedPrivateHost(hostname: string): boolean {
     return true;
   }
   if (lower.includes(":")) {
-    if (/^(?:f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/.test(lower)) {
+    if (
+      /^(?:f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:|ff[0-9a-f]{2}:|64:ff9b:|2002:)/i.test(
+        lower,
+      )
+    ) {
       return true;
     }
     const v4MappedDotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
@@ -55,10 +62,14 @@ export function isBlockedPrivateHost(hostname: string): boolean {
   if (a === 192 && b === 168) {
     return true;
   }
+  if (a >= 224) {
+    return true;
+  }
   return false;
 }
 
 export const DEFAULT_MAX_FETCH_BYTES = 4_194_304;
+export const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
 
 export async function fetchSafeBytes(
   initialUrl: string,
@@ -66,6 +77,7 @@ export async function fetchSafeBytes(
     readonly signal?: AbortSignal | undefined;
     readonly maxBytes?: number | undefined;
     readonly maxRedirects?: number | undefined;
+    readonly timeoutMs?: number | undefined;
   },
 ): Promise<Uint8Array> {
   if (typeof fetch !== "function") {
@@ -73,6 +85,18 @@ export async function fetchSafeBytes(
   }
   const maxBytes = options?.maxBytes ?? DEFAULT_MAX_FETCH_BYTES;
   const maxRedirects = options?.maxRedirects ?? 5;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+  const timeoutSignal =
+    typeof AbortSignal !== "undefined" &&
+    typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
+  const requestSignal =
+    options?.signal !== undefined &&
+    timeoutSignal !== undefined &&
+    typeof AbortSignal.any === "function"
+      ? AbortSignal.any([options.signal, timeoutSignal])
+      : (options?.signal ?? timeoutSignal);
   let currentUrlStr = initialUrl;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -86,7 +110,7 @@ export async function fetchSafeBytes(
 
     const resp = await fetch(parsed.href, {
       redirect: "manual",
-      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+      ...(requestSignal !== undefined ? { signal: requestSignal } : {}),
     });
 
     if (resp.status >= 300 && resp.status < 400) {

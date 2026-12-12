@@ -1,6 +1,6 @@
 {
   "name": "@zealakit/pdf-vue-example",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.3",
   "private": true,
   "type": "module",
   "author": "nqhed - Huy Ed. Nguyen",
@@ -13,7 +13,8 @@
   "dependencies": {
     "@zealakit/pdf": "workspace:*",
     "@zealakit/pdf-vue": "workspace:*",
-    "vue": "^3.5.13"
+    "vue": "^3.5.13",
+    "@zealakit/ui-engine": "^1.0.0-beta.3"
   },
   "devDependencies": {
     "vite": "^7.1.12"

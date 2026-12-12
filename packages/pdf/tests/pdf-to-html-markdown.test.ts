@@ -102,7 +102,7 @@ describe("@zealakit/pdf PDF-to-HTML & PDF-to-Markdown", () => {
   });
 
   test("[PDF-TOOL-01][PDF-TOOL-02][PDF-TOOL-05] 22-tool catalog executes pdf_to_markdown and pdf_to_html with MCP readOnlyHint", async () => {
-    assert.equal(PDF_TOOL_DEFINITIONS.length, 22);
+    assert.equal(PDF_TOOL_DEFINITIONS.length, 24);
     const mcp = toMcpTools(PDF_TOOL_DEFINITIONS);
     const mdTool = mcp.find((t) => t.name === "pdf_to_markdown");
     const htmlTool = mcp.find((t) => t.name === "pdf_to_html");

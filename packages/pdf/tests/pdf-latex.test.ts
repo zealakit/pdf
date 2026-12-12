@@ -304,7 +304,7 @@ Hiệu năng & 99\\% \\\\
   });
 
   test("[PDF-TOOL-01] [PDF-TOOL-02] [PDF-TOOL-05] 22-tool catalog executes latex_to_pdf and pdf_to_latex with imageRefs and MCP hints", async () => {
-    assert.equal(PDF_TOOL_DEFINITIONS.length, 22);
+    assert.equal(PDF_TOOL_DEFINITIONS.length, 24);
     const mcp = toMcpTools(PDF_TOOL_DEFINITIONS);
     const toLatexTool = mcp.find((t) => t.name === "pdf_to_latex");
     const latexToPdfTool = mcp.find((t) => t.name === "latex_to_pdf");

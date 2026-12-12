@@ -49,16 +49,21 @@ const rawArgs = process.argv.slice(2);
 const cmd = rawArgs[0] ?? "check";
 const dryRun = rawArgs.includes("--dry-run");
 const tagIdx = rawArgs.indexOf("--tag");
-const distTag =
-  tagIdx !== -1 && rawArgs[tagIdx + 1] !== undefined
-    ? rawArgs[tagIdx + 1]
-    : "beta";
+let distTag = "beta";
+if (tagIdx !== -1) {
+  const candidate = rawArgs[tagIdx + 1];
+  if (!candidate || candidate.startsWith("-") || /\s/.test(candidate)) {
+    fail("missing or invalid value for --tag");
+  }
+  distTag = candidate;
+}
 
-if (cmd === "check") {
+function packAndVerifyTarballs(): string[] {
   runInherited("node", ["scripts/pack-packages.mjs"]);
   const tarballs = fs
     .readdirSync(ARTIFACT_DIR)
-    .filter((f) => f.endsWith(".tgz"));
+    .filter((f) => f.endsWith(".tgz"))
+    .sort();
   if (tarballs.length !== PUBLIC_PACKAGES.length) {
     fail(
       `expected ${PUBLIC_PACKAGES.length} tarballs in artifacts/, found ${tarballs.length}`,
@@ -96,7 +101,7 @@ if (cmd === "check") {
         fail(`${tgz}: forbidden file in tarball: ${entry}`);
       }
     }
-    if (tgz.startsWith("zealakit-pdf-1.")) {
+    if (/^zealakit-pdf-\d+\./.test(tgz)) {
       if (
         !entries.includes("package/wasm/pdf_core_wasm.wasm") ||
         !entries.includes("package/wasm/pdf_render_wasm.wasm")
@@ -105,6 +110,11 @@ if (cmd === "check") {
       }
     }
   }
+  return tarballs;
+}
+
+if (cmd === "check") {
+  const tarballs = packAndVerifyTarballs();
   console.log(
     `npm-publish: verified ${tarballs.length} tarball(s) in artifacts/.`,
   );
@@ -115,11 +125,7 @@ if (cmd !== "all") {
   fail(`unknown command "${cmd}". Expected check | all`);
 }
 
-runInherited("node", ["scripts/pack-packages.mjs"]);
-const tarballs = fs
-  .readdirSync(ARTIFACT_DIR)
-  .filter((f) => f.endsWith(".tgz"))
-  .sort();
+const tarballs = packAndVerifyTarballs();
 for (const tgz of tarballs) {
   const args = [
     "publish",
@@ -127,7 +133,7 @@ for (const tgz of tarballs) {
     "--access",
     "public",
     "--tag",
-    String(distTag),
+    distTag,
   ];
   if (dryRun) args.push("--dry-run");
   runInherited("npm", args);

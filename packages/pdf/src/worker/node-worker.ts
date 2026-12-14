@@ -1,5 +1,5 @@
 import { PdfError } from "../types.js";
-import { dispatchWorkerOp } from "./index.js";
+import { collectTransferables, dispatchWorkerOp } from "./index.js";
 
 type NodeMsg = {
   readonly id: number;
@@ -14,7 +14,7 @@ void (async () => {
     readonly parentPort?:
       | {
           on: (ev: string, fn: (msg: NodeMsg) => void) => void;
-          postMessage: (msg: unknown) => void;
+          postMessage: (msg: unknown, transferList?: ArrayBuffer[]) => void;
         }
       | null
       | undefined;
@@ -26,7 +26,12 @@ void (async () => {
     const { id, op, payload } = msg;
     try {
       const result = await dispatchWorkerOp(op, payload);
-      parentPort.postMessage({ id, ok: true, result });
+      const transfer = collectTransferables(result);
+      if (transfer.length > 0) {
+        parentPort.postMessage({ id, ok: true, result }, transfer);
+      } else {
+        parentPort.postMessage({ id, ok: true, result });
+      }
     } catch (err) {
       if (err instanceof PdfError) {
         parentPort.postMessage({

@@ -620,13 +620,25 @@ pub fn decode_stream_bounded(
                 if let Some(parms) = dict.get("DecodeParms").and_then(PdfObject::as_dict) {
                     let predictor = parms.get("Predictor").and_then(PdfObject::as_i64).unwrap_or(1);
                     if predictor >= 10 {
-                        let cols = parms.get("Columns").and_then(PdfObject::as_i64).unwrap_or(1) as usize;
-                        let colors = parms.get("Colors").and_then(PdfObject::as_i64).unwrap_or(1) as usize;
+                        let cols = parms
+                            .get("Columns")
+                            .and_then(PdfObject::as_i64)
+                            .and_then(|v| usize::try_from(v).ok())
+                            .unwrap_or(1)
+                            .max(1);
+                        let colors = parms
+                            .get("Colors")
+                            .and_then(PdfObject::as_i64)
+                            .and_then(|v| usize::try_from(v).ok())
+                            .unwrap_or(1)
+                            .clamp(1, 64);
                         let bpc = parms
                             .get("BitsPerComponent")
                             .and_then(PdfObject::as_i64)
-                            .unwrap_or(8) as usize;
-                        data = apply_png_predictor(&data, cols, colors, bpc);
+                            .and_then(|v| usize::try_from(v).ok())
+                            .unwrap_or(8)
+                            .clamp(1, 16);
+                        data = apply_png_predictor(&data, cols, colors, bpc, limits.max_total_decompressed_bytes)?;
                     }
                 }
             }
@@ -665,12 +677,26 @@ pub fn decode_stream_bounded(
     Ok(data)
 }
 
-fn apply_png_predictor(data: &[u8], cols: usize, colors: usize, bpc: usize) -> Vec<u8> {
-    let bpp = (colors * bpc).div_ceil(8).max(1);
-    let row_bytes = (cols * colors * bpc).div_ceil(8);
-    let stride = row_bytes + 1;
+fn apply_png_predictor(
+    data: &[u8],
+    cols: usize,
+    colors: usize,
+    bpc: usize,
+    max_bytes: usize,
+) -> Result<Vec<u8>, PdfWasmError> {
+    let bits_per_pixel = colors
+        .checked_mul(bpc)
+        .ok_or_else(|| PdfWasmError::decompression_bomb(usize::MAX, max_bytes))?;
+    let bpp = bits_per_pixel.div_ceil(8).max(1);
+    let total_bits = cols
+        .checked_mul(bits_per_pixel)
+        .ok_or_else(|| PdfWasmError::decompression_bomb(usize::MAX, max_bytes))?;
+    let row_bytes = total_bits.div_ceil(8);
+    let stride = row_bytes
+        .checked_add(1)
+        .ok_or_else(|| PdfWasmError::decompression_bomb(usize::MAX, max_bytes))?;
     if stride <= 1 || data.len() < stride {
-        return data.to_vec();
+        return Ok(data.to_vec());
     }
     let mut out = Vec::with_capacity(data.len());
     let mut prev_row = vec![0u8; row_bytes];
@@ -697,7 +723,7 @@ fn apply_png_predictor(data: &[u8], cols: usize, colors: usize, bpc: usize) -> V
         out.extend_from_slice(&row);
         prev_row = row;
     }
-    out
+    Ok(out)
 }
 
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
@@ -842,14 +868,16 @@ fn parse_xref_and_trailer(
                     }
                     break;
                 }
-                let start_id = l.parse_object(0)?.as_i64()? as u32;
-                let count = l.parse_object(0)?.as_i64()? as u32;
+                let start_id = u32::try_from(l.parse_object(0)?.as_i64()?).ok()?;
+                let count = u32::try_from(l.parse_object(0)?.as_i64()?).ok()?;
                 for i in 0..count {
-                    let obj_off = l.parse_object(0)?.as_i64()? as usize;
-                    let gen = l.parse_object(0)?.as_i64()? as u16;
+                    let obj_off = usize::try_from(l.parse_object(0)?.as_i64()?).ok()?;
+                    let gen = u16::try_from(l.parse_object(0)?.as_i64()?).ok()?;
                     let kind = l.parse_object(0)?;
                     if kind.as_name() == Some("n") && obj_off > 0 {
-                        offsets.entry((start_id + i, gen)).or_insert(obj_off);
+                        if let Some(oid) = start_id.checked_add(i) {
+                            offsets.entry((oid, gen)).or_insert(obj_off);
+                        }
                     }
                 }
             }
@@ -879,16 +907,26 @@ fn parse_xref_and_trailer(
             if w_arr.len() < 3 {
                 return None;
             }
-            let w0 = w_arr[0].as_i64()? as usize;
-            let w1 = w_arr[1].as_i64()? as usize;
-            let w2 = w_arr[2].as_i64()? as usize;
-            let entry_len = w0 + w1 + w2;
-            let size = dict.get("Size").and_then(PdfObject::as_i64).unwrap_or(0) as u32;
+            let w0 = usize::try_from(w_arr[0].as_i64()?).ok()?;
+            let w1 = usize::try_from(w_arr[1].as_i64()?).ok()?;
+            let w2 = usize::try_from(w_arr[2].as_i64()?).ok()?;
+            let entry_len = w0.checked_add(w1)?.checked_add(w2)?;
+            if entry_len == 0 {
+                return None;
+            }
+            let size = dict
+                .get("Size")
+                .and_then(PdfObject::as_i64)
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or(0);
             let mut ranges = Vec::new();
             if let Some(idx_arr) = dict.get("Index").and_then(PdfObject::as_array) {
                 for pair in idx_arr.as_chunks::<2>().0 {
-                    if let (Some(s), Some(c)) = (pair[0].as_i64(), pair[1].as_i64()) {
-                        ranges.push((s as u32, c as u32));
+                    if let (Some(Ok(s)), Some(Ok(c))) = (
+                        pair[0].as_i64().map(u32::try_from),
+                        pair[1].as_i64().map(u32::try_from),
+                    ) {
+                        ranges.push((s, c));
                     }
                 }
             } else {
@@ -897,11 +935,14 @@ fn parse_xref_and_trailer(
             let mut cursor = 0usize;
             for (start_id, count) in ranges {
                 for i in 0..count {
-                    if cursor + entry_len > decoded.len() {
+                    let Some(end) = cursor.checked_add(entry_len) else {
+                        break;
+                    };
+                    if end > decoded.len() {
                         break;
                     }
-                    let slice = &decoded[cursor..cursor + entry_len];
-                    cursor += entry_len;
+                    let slice = &decoded[cursor..end];
+                    cursor = end;
                     let ftype = if w0 == 0 {
                         1
                     } else {
@@ -910,7 +951,9 @@ fn parse_xref_and_trailer(
                     let f1 = read_be_uint(&slice[w0..w0 + w1]);
                     let f2 = read_be_uint(&slice[w0 + w1..entry_len]);
                     if ftype == 1 && f1 > 0 {
-                        offsets.entry((start_id + i, f2 as u16)).or_insert(f1 as usize);
+                        if let Some(obj_id) = start_id.checked_add(i) {
+                            offsets.entry((obj_id, f2 as u16)).or_insert(f1 as usize);
+                        }
                     }
                 }
             }
@@ -1125,16 +1168,33 @@ pub fn parse_pdf_document_with_opts(
                 limits,
                 &mut total_decompressed,
             )?;
-            let n = dict.get("N").and_then(PdfObject::as_i64).unwrap_or(0) as usize;
-            let first = dict.get("First").and_then(PdfObject::as_i64).unwrap_or(0) as usize;
-            let mut hdr_lex = Lexer::new(&decoded[..first.min(decoded.len())], 0);
+            let n_raw = dict
+                .get("N")
+                .and_then(PdfObject::as_i64)
+                .and_then(|v| usize::try_from(v).ok())
+                .unwrap_or(0);
+            let first = dict
+                .get("First")
+                .and_then(PdfObject::as_i64)
+                .and_then(|v| usize::try_from(v).ok())
+                .unwrap_or(0);
+            let hdr_len = first.min(decoded.len());
+            let n = n_raw.min(hdr_len / 2);
+            let mut hdr_lex = Lexer::new(&decoded[..hdr_len], 0);
             let mut pairs = Vec::with_capacity(n);
             for _ in 0..n {
-                if let (Some(onum), Some(off)) = (
-                    hdr_lex.parse_object(0).and_then(|o| o.as_i64()),
-                    hdr_lex.parse_object(0).and_then(|o| o.as_i64()),
-                ) {
-                    pairs.push((onum as u32, first + off as usize));
+                let Some(onum) = hdr_lex.parse_object(0).and_then(|o| o.as_i64()) else {
+                    break;
+                };
+                let Some(off) = hdr_lex.parse_object(0).and_then(|o| o.as_i64()) else {
+                    break;
+                };
+                if let (Ok(onum_u32), Ok(off_usize)) =
+                    (u32::try_from(onum), usize::try_from(off))
+                {
+                    if let Some(abs_off) = first.checked_add(off_usize) {
+                        pairs.push((onum_u32, abs_off));
+                    }
                 }
             }
             for (onum, abs_off) in pairs {

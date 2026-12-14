@@ -1,5 +1,5 @@
 import { PdfError } from "../types.js";
-import { dispatchWorkerOp } from "./index.js";
+import { collectTransferables, dispatchWorkerOp } from "./index.js";
 
 type WorkerMsg = {
   readonly id: number;
@@ -9,7 +9,7 @@ type WorkerMsg = {
 
 type WorkerScope = {
   onmessage?: ((ev: MessageEvent<WorkerMsg>) => void) | null | undefined;
-  postMessage?: (msg: unknown) => void;
+  postMessage?: (msg: unknown, transfer?: Transferable[]) => void;
 };
 
 const scope = globalThis as unknown as WorkerScope;
@@ -19,7 +19,12 @@ if (typeof scope.postMessage === "function") {
     const { id, op, payload } = ev.data;
     try {
       const result = await dispatchWorkerOp(op, payload);
-      scope.postMessage?.({ id, ok: true, result });
+      const transfer = collectTransferables(result);
+      if (transfer.length > 0) {
+        scope.postMessage?.({ id, ok: true, result }, transfer);
+      } else {
+        scope.postMessage?.({ id, ok: true, result });
+      }
     } catch (err) {
       if (err instanceof PdfError) {
         scope.postMessage?.({

@@ -587,38 +587,57 @@ fn decode_with_font(bytes: &[u8], font: Option<&FontMap>) -> String {
     }
 }
 
-fn xy_cut_sort(mut spans: Vec<RawSpan>) -> Vec<RawSpan> {
+const MAX_XY_CUT_DEPTH: usize = 64;
+
+fn sort_spans_by_lines(mut spans: Vec<RawSpan>) -> Vec<RawSpan> {
+    spans.sort_by(|a, b| b.y.total_cmp(&a.y).then_with(|| a.x.total_cmp(&b.x)));
+    let mut out = Vec::with_capacity(spans.len());
+    let mut line_start = 0usize;
+    while line_start < spans.len() {
+        let anchor_y = spans[line_start].y;
+        let mut anchor_fs = spans[line_start].font_size;
+        let mut line_end = line_start + 1;
+        while line_end < spans.len() {
+            let tol = 0.35 * anchor_fs.max(spans[line_end].font_size);
+            if (anchor_y - spans[line_end].y).abs() <= tol {
+                anchor_fs = anchor_fs.max(spans[line_end].font_size);
+                line_end += 1;
+            } else {
+                break;
+            }
+        }
+        spans[line_start..line_end].sort_by(|a, b| a.x.total_cmp(&b.x));
+        out.extend(spans[line_start..line_end].iter().cloned());
+        line_start = line_end;
+    }
+    out
+}
+
+fn xy_cut_sort(mut spans: Vec<RawSpan>, depth: usize) -> Vec<RawSpan> {
     if spans.len() <= 1 {
         return spans;
     }
-    // Try X-cut (vertical gutter >= 12 pt)
-    spans.sort_by(|a, b| a.x.total_cmp(&b.x));
-    let mut max_right = spans[0].x + spans[0].w;
-    for i in 1..spans.len() {
-        let gap = spans[i].x - max_right;
-        if gap >= 12.0 {
-            let right_part = spans.split_off(i);
-            let mut left_sorted = xy_cut_sort(spans);
-            let right_sorted = xy_cut_sort(right_part);
-            left_sorted.extend(right_sorted);
-            return left_sorted;
-        }
-        let r = spans[i].x + spans[i].w;
-        if r > max_right {
-            max_right = r;
+    if depth < MAX_XY_CUT_DEPTH {
+        // Try X-cut (vertical gutter >= 12 pt)
+        spans.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let mut max_right = spans[0].x + spans[0].w;
+        for i in 1..spans.len() {
+            let gap = spans[i].x - max_right;
+            if gap >= 12.0 {
+                let right_part = spans.split_off(i);
+                let mut left_sorted = xy_cut_sort(spans, depth + 1);
+                let right_sorted = xy_cut_sort(right_part, depth + 1);
+                left_sorted.extend(right_sorted);
+                return left_sorted;
+            }
+            let r = spans[i].x + spans[i].w;
+            if r > max_right {
+                max_right = r;
+            }
         }
     }
 
-    // Sort top-to-bottom descending Y, then left-to-right X within same line
-    spans.sort_by(|a, b| {
-        let tol = 0.35 * a.font_size.max(b.font_size);
-        if (a.y - b.y).abs() <= tol {
-            a.x.total_cmp(&b.x)
-        } else {
-            b.y.total_cmp(&a.y)
-        }
-    });
-    spans
+    sort_spans_by_lines(spans)
 }
 
 pub fn extract_text(
@@ -639,9 +658,10 @@ pub fn extract_text(
 
     for page_idx in page_indices {
         let raw_spans = collect_page_raw_spans(ctx, page_idx, &mut total_decompressed)?;
-        let ordered = xy_cut_sort(raw_spans);
+        let ordered = xy_cut_sort(raw_spans, 0);
 
         let mut page_text = String::new();
+        let mut char_len = 0usize;
         let mut out_spans = Vec::with_capacity(ordered.len());
         let mut prev_y: Option<f64> = None;
 
@@ -662,11 +682,14 @@ pub fn extract_text(
                 };
                 if !page_text.ends_with([' ', '\n']) {
                     page_text.push_str(sep);
+                    char_len += 1;
                 }
             }
-            let start = page_text.chars().count();
+            let start = char_len;
+            let norm_chars = norm.chars().count();
             page_text.push_str(&norm);
-            let end = page_text.chars().count();
+            char_len += norm_chars;
+            let end = char_len;
             prev_y = Some(sp.y);
 
             if include_spans {
@@ -762,12 +785,17 @@ pub fn search_text(
         let page_chars: Vec<char> = page.text.chars().collect();
         let mut search_from = 0usize;
         let mut match_idx = 0usize;
+        let mut last_byte = 0usize;
+        let mut last_char = 0usize;
 
         while let Some(rel_byte) = folded_page[search_from..].find(&folded_query) {
             let byte_start = search_from + rel_byte;
             let byte_end = byte_start + folded_query.len();
-            let fold_char_start = folded_page[..byte_start].chars().count();
-            let fold_char_end = folded_page[..byte_end].chars().count();
+            let fold_char_start = last_char + folded_page[last_byte..byte_start].chars().count();
+            let fold_char_end =
+                fold_char_start + folded_page[byte_start..byte_end].chars().count();
+            last_byte = byte_end;
+            last_char = fold_char_end;
             let orig_start = char_map.get(fold_char_start).copied().unwrap_or(0);
             let orig_end = char_map
                 .get(fold_char_end.saturating_sub(1))

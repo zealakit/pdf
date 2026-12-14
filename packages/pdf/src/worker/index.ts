@@ -285,6 +285,23 @@ export async function dispatchWorkerOp(
         p["pdfBytes"] as Uint8Array,
         p["options"] ?? {},
       );
+    case "renderPage": {
+      const renderSpec = "../render/index.js";
+      const { renderPageWithWasm } = (await import(
+        /* @vite-ignore */ renderSpec
+      )) as {
+        readonly renderPageWithWasm: (
+          pdfBytes: Uint8Array,
+          pageIndex: number,
+          options?: unknown,
+        ) => Promise<unknown>;
+      };
+      return renderPageWithWasm(
+        p["pdfBytes"] as Uint8Array,
+        p["pageIndex"] as number,
+        p["options"],
+      );
+    }
     default:
       throw new PdfError(
         "PDF1006_INVALID_TOOL_ARGS",
@@ -293,6 +310,44 @@ export async function dispatchWorkerOp(
         true,
       );
   }
+}
+
+export function collectTransferables(value: unknown): ArrayBuffer[] {
+  const buffers = new Set<ArrayBuffer>();
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (cur === null || cur === undefined || typeof cur !== "object") {
+      continue;
+    }
+    if (ArrayBuffer.isView(cur)) {
+      if (
+        cur.buffer instanceof ArrayBuffer &&
+        cur.buffer.byteLength > 0 &&
+        cur.byteOffset === 0 &&
+        cur.byteLength === cur.buffer.byteLength
+      ) {
+        buffers.add(cur.buffer);
+      }
+      continue;
+    }
+    if (cur instanceof ArrayBuffer) {
+      if (cur.byteLength > 0) {
+        buffers.add(cur);
+      }
+      continue;
+    }
+    if (Array.isArray(cur)) {
+      for (const item of cur) {
+        stack.push(item);
+      }
+      continue;
+    }
+    for (const val of Object.values(cur as Record<string, unknown>)) {
+      stack.push(val);
+    }
+  }
+  return Array.from(buffers);
 }
 
 export function serializeWorkerError(err: unknown): {

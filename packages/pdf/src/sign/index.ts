@@ -1,5 +1,6 @@
 import { openPdf } from "../api.js";
 import {
+  assertResolvedHostSafe,
   DEFAULT_MAX_FETCH_BYTES,
   isBlockedPrivateHost,
 } from "../net-safety.js";
@@ -208,14 +209,18 @@ function readDerNode(
       return null;
     }
     for (let i = 0; i < cnt; i++) {
-      len = (len << 8) | (bytes[offset + 2 + i] ?? 0);
+      len = len * 256 + (bytes[offset + 2 + i] ?? 0);
     }
     hdr = 2 + cnt;
   }
-  const end = offset + hdr + len;
-  if (end > bytes.length) {
+  if (
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    len > bytes.length - offset - hdr
+  ) {
     return null;
   }
+  const end = offset + hdr + len;
   return {
     tag,
     content: bytes.subarray(offset + hdr, end),
@@ -368,31 +373,62 @@ async function fetchRfc3161Timestamp(
   }
   const maxRedirects = 5;
   const maxBytes = DEFAULT_MAX_FETCH_BYTES;
+  const tsaTimeoutMs = 10_000;
   let currentUrl = url;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    let resp: Response;
+    await assertResolvedHostSafe(currentUrl.hostname);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), tsaTimeoutMs);
+    const reqSignal =
+      signal !== undefined && typeof AbortSignal.any === "function"
+        ? AbortSignal.any([signal, controller.signal])
+        : (signal ?? controller.signal);
     try {
-      resp = await fetch(currentUrl.toString(), {
-        method: "POST",
-        headers,
-        body: req.buffer,
-        redirect: "manual",
-        signal: signal ?? null,
-      });
-    } catch (err) {
-      throw new PdfError(
-        "PDF4014_TIMESTAMP_FAILED",
-        "runtime",
-        `TSA request failed: ${err instanceof Error ? err.message : String(err)}`,
-        true,
-      );
-    }
+      let resp: Response;
+      try {
+        resp = await fetch(currentUrl.toString(), {
+          method: "POST",
+          headers,
+          body: req.buffer,
+          redirect: "manual",
+          signal: reqSignal,
+        });
+      } catch (err) {
+        throw new PdfError(
+          "PDF4014_TIMESTAMP_FAILED",
+          "runtime",
+          `TSA request failed: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+        );
+      }
 
-    if (resp.status >= 300 && resp.status < 400) {
-      await resp.body?.cancel().catch(() => undefined);
-      const location = resp.headers.get("location");
-      if (location === null || location === "") {
+      if (resp.status >= 300 && resp.status < 400) {
+        await resp.body?.cancel().catch(() => undefined);
+        const location = resp.headers.get("location");
+        if (location === null || location === "") {
+          throw new PdfError(
+            "PDF4014_TIMESTAMP_FAILED",
+            "runtime",
+            `TSA responded with HTTP ${resp.status}`,
+            true,
+          );
+        }
+        const nextUrl = validateTsaUrl(new URL(location, currentUrl.href).href);
+        if (hop === maxRedirects) {
+          throw new PdfError(
+            "PDF4014_TIMESTAMP_FAILED",
+            "runtime",
+            "TSA request exceeded maximum redirects",
+            true,
+          );
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      if (!resp.ok) {
+        await resp.body?.cancel().catch(() => undefined);
         throw new PdfError(
           "PDF4014_TIMESTAMP_FAILED",
           "runtime",
@@ -400,34 +436,66 @@ async function fetchRfc3161Timestamp(
           true,
         );
       }
-      const nextUrl = validateTsaUrl(new URL(location, currentUrl.href).href);
-      if (hop === maxRedirects) {
-        throw new PdfError(
-          "PDF4014_TIMESTAMP_FAILED",
-          "runtime",
-          "TSA request exceeded maximum redirects",
-          true,
-        );
+
+      const contentLength = resp.headers.get("content-length");
+      if (contentLength !== null) {
+        const declared = Number(contentLength);
+        if (Number.isFinite(declared) && declared > maxBytes) {
+          await resp.body?.cancel().catch(() => undefined);
+          throw new PdfError(
+            "PDF4014_TIMESTAMP_FAILED",
+            "runtime",
+            `TSA response exceeded ${maxBytes} byte limit`,
+            true,
+          );
+        }
       }
-      currentUrl = nextUrl;
-      continue;
-    }
 
-    if (!resp.ok) {
-      await resp.body?.cancel().catch(() => undefined);
-      throw new PdfError(
-        "PDF4014_TIMESTAMP_FAILED",
-        "runtime",
-        `TSA responded with HTTP ${resp.status}`,
-        true,
-      );
-    }
+      if (resp.body !== null) {
+        const reader = resp.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+              break;
+            }
+            total += value.byteLength;
+            if (total > maxBytes) {
+              await reader.cancel().catch(() => undefined);
+              throw new PdfError(
+                "PDF4014_TIMESTAMP_FAILED",
+                "runtime",
+                `TSA response exceeded ${maxBytes} byte limit`,
+                true,
+              );
+            }
+            chunks.push(value);
+          }
+        } catch (err) {
+          await reader.cancel().catch(() => undefined);
+          if (err instanceof PdfError) {
+            throw err;
+          }
+          throw new PdfError(
+            "PDF4014_TIMESTAMP_FAILED",
+            "runtime",
+            `TSA response stream failed: ${err instanceof Error ? err.message : String(err)}`,
+            true,
+          );
+        }
+        const out = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+          out.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return unwrapRfc3161TimeStampToken(out);
+      }
 
-    const contentLength = resp.headers.get("content-length");
-    if (contentLength !== null) {
-      const declared = Number(contentLength);
-      if (Number.isFinite(declared) && declared > maxBytes) {
-        await resp.body?.cancel().catch(() => undefined);
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      if (buf.byteLength > maxBytes) {
         throw new PdfError(
           "PDF4014_TIMESTAMP_FAILED",
           "runtime",
@@ -435,61 +503,10 @@ async function fetchRfc3161Timestamp(
           true,
         );
       }
+      return unwrapRfc3161TimeStampToken(buf);
+    } finally {
+      clearTimeout(timer);
     }
-
-    if (resp.body !== null) {
-      const reader = resp.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) {
-            break;
-          }
-          total += value.byteLength;
-          if (total > maxBytes) {
-            await reader.cancel().catch(() => undefined);
-            throw new PdfError(
-              "PDF4014_TIMESTAMP_FAILED",
-              "runtime",
-              `TSA response exceeded ${maxBytes} byte limit`,
-              true,
-            );
-          }
-          chunks.push(value);
-        }
-      } catch (err) {
-        await reader.cancel().catch(() => undefined);
-        if (err instanceof PdfError) {
-          throw err;
-        }
-        throw new PdfError(
-          "PDF4014_TIMESTAMP_FAILED",
-          "runtime",
-          `TSA response stream failed: ${err instanceof Error ? err.message : String(err)}`,
-          true,
-        );
-      }
-      const out = new Uint8Array(total);
-      let offset = 0;
-      for (const chunk of chunks) {
-        out.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      return unwrapRfc3161TimeStampToken(out);
-    }
-
-    const buf = new Uint8Array(await resp.arrayBuffer());
-    if (buf.byteLength > maxBytes) {
-      throw new PdfError(
-        "PDF4014_TIMESTAMP_FAILED",
-        "runtime",
-        `TSA response exceeded ${maxBytes} byte limit`,
-        true,
-      );
-    }
-    return unwrapRfc3161TimeStampToken(buf);
   }
 
   throw new PdfError(

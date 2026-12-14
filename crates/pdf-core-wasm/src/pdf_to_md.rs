@@ -159,7 +159,7 @@ fn escape_yaml_scalar(s: &str) -> String {
     let escaped = s
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
-        .replace('\n', " ");
+        .replace(['\r', '\n'], " ");
     format!("\"{escaped}\"")
 }
 
@@ -270,17 +270,21 @@ pub fn export_pdf_to_markdown(
                 }
                 ExportBlock::Table { table } => {
                     table_count += 1;
+                    let mut grid = vec![vec![""; table.col_count]; table.row_count];
+                    for cell in &table.cells {
+                        if cell.row < table.row_count && cell.col < table.col_count {
+                            grid[cell.row][cell.col] = cell.text.as_str();
+                        }
+                    }
                     let mut lines = Vec::with_capacity(table.row_count + 1);
-                    for r in 0..table.row_count {
+                    for (r, row) in grid.iter().enumerate() {
                         let mut cols = Vec::with_capacity(table.col_count);
-                        for c in 0..table.col_count {
-                            let cell_txt = table
-                                .cells
-                                .iter()
-                                .find(|cell| cell.row == r && cell.col == c)
-                                .map(|cell| cell.text.as_str())
-                                .unwrap_or("");
-                            let clean = cell_txt.replace(['\r', '\n'], " ").replace('|', "\\|");
+                        for cell_txt in row {
+                            let clean = cell_txt
+                                .replace(['\r', '\n'], " ")
+                                .replace('|', "\\|")
+                                .replace('<', "&lt;")
+                                .replace('>', "&gt;");
                             cols.push(clean.trim().to_string());
                         }
                         lines.push(format!("| {} |", cols.join(" | ")));
@@ -293,10 +297,19 @@ pub fn export_pdf_to_markdown(
                 }
                 ExportBlock::Image { image } => {
                     image_count += 1;
+                    let safe_alt = image
+                        .alt
+                        .replace(['\r', '\n'], " ")
+                        .replace('[', "\\[")
+                        .replace(']', "\\]");
                     if let Some(ref src) = image.src {
-                        sections.push(format!("![{}]({src})", image.alt));
+                        let safe_src = src
+                            .replace(['\r', '\n'], "")
+                            .replace('(', "%28")
+                            .replace(')', "%29");
+                        sections.push(format!("![{safe_alt}]({safe_src})"));
                     } else if image.placeholder {
-                        sections.push(format!("![{}]()", image.alt));
+                        sections.push(format!("![{safe_alt}]()"));
                     }
                 }
             }

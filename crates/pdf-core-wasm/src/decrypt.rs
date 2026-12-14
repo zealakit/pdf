@@ -716,29 +716,51 @@ struct Sha256CtrDrbg {
 }
 
 impl Sha256CtrDrbg {
-    fn new(seed_hex: Option<&str>, doc_bytes: &[u8]) -> Self {
-        let mut h = Sha256::new();
-        if let Some(hex) = seed_hex {
-            let clean = hex.trim();
-            let mut decoded = Vec::with_capacity(clean.len() / 2);
-            let b = clean.as_bytes();
-            let mut i = 0;
-            while i + 1 < b.len() {
-                if let Ok(s) = core::str::from_utf8(&b[i..i + 2]) {
-                    if let Ok(v) = u8::from_str_radix(s, 16) {
-                        decoded.push(v);
-                    }
-                }
-                i += 2;
-            }
-            h.update(&decoded);
+    fn new(seed_hex: Option<&str>) -> Result<Self, PdfWasmError> {
+        let entropy_err = |msg: &str| {
+            PdfWasmError::new(
+                "PDF1005_ENTROPY_UNAVAILABLE",
+                PdfDomain::Manipulate,
+                false,
+                msg,
+                serde_json::json!({}),
+            )
+        };
+        let Some(hex) = seed_hex else {
+            return Err(entropy_err(
+                "CryptoError::EntropyUnavailable: missing 32-byte CSPRNG random_seed_hex",
+            ));
+        };
+        let clean = hex.trim();
+        if !clean.is_ascii() || clean.len() < 64 || clean.len() % 2 != 0 {
+            return Err(entropy_err(
+                "CryptoError::EntropyUnavailable: random_seed_hex must be at least 64 valid hex characters",
+            ));
         }
-        h.update(Sha256::digest(doc_bytes));
-        h.update((doc_bytes.len() as u64).to_le_bytes());
-        Self {
+        let mut decoded = Vec::with_capacity(clean.len() / 2);
+        let b = clean.as_bytes();
+        let mut i = 0;
+        while i + 1 < b.len() {
+            let s = core::str::from_utf8(&b[i..i + 2]).map_err(|_| {
+                entropy_err("CryptoError::EntropyUnavailable: invalid UTF-8 in random_seed_hex")
+            })?;
+            let v = u8::from_str_radix(s, 16).map_err(|_| {
+                entropy_err("CryptoError::EntropyUnavailable: invalid hex in random_seed_hex")
+            })?;
+            decoded.push(v);
+            i += 2;
+        }
+        if decoded.len() < 32 {
+            return Err(entropy_err(
+                "CryptoError::EntropyUnavailable: random_seed_hex must decode to at least 32 bytes",
+            ));
+        }
+        let mut h = Sha256::new();
+        h.update(&decoded);
+        Ok(Self {
             seed: h.finalize().into(),
             counter: 0,
-        }
+        })
     }
 
     fn fill_bytes(&mut self, out: &mut [u8]) {
@@ -936,7 +958,7 @@ pub fn set_pdf_encryption(
         objects.remove(&old_enc);
     }
 
-    let mut rng = Sha256CtrDrbg::new(opts.random_seed_hex.as_deref(), &ctx.raw_bytes);
+    let mut rng = Sha256CtrDrbg::new(opts.random_seed_hex.as_deref())?;
     let mut id0 = vec![0u8; 16];
     rng.fill_bytes(&mut id0);
     trailer.insert(

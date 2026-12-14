@@ -62,6 +62,7 @@ pub struct CreateFormFieldsOpts {
     pub fields: Vec<PdfFormFieldCreateSpec>,
     pub flatten: Option<bool>,
     pub subset_fonts: Option<bool>,
+    #[serde(default, deserialize_with = "crate::store::deserialize_opt_font_map")]
     pub fonts: Option<BTreeMap<String, Vec<u8>>>,
 }
 
@@ -71,6 +72,7 @@ pub struct FillFormOpts {
     pub values: BTreeMap<String, serde_json::Value>,
     pub flatten: Option<bool>,
     pub subset_fonts: Option<bool>,
+    #[serde(default, deserialize_with = "crate::store::deserialize_opt_font_map")]
     pub fonts: Option<BTreeMap<String, Vec<u8>>>,
     pub strip_dangerous_actions: Option<bool>,
 }

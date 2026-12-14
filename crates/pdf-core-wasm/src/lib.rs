@@ -41,6 +41,25 @@ pub use pdf_common::wasm_abi::{
     alloc_bytes, dealloc_bytes, result_header_ptr, shrink_last_output,
 };
 
+#[no_mangle]
+pub extern "C" fn pdf_clear_binary_blobs() {
+    store::clear_staged_blobs();
+}
+
+#[no_mangle]
+pub extern "C" fn pdf_push_binary_blob(ptr: u32, len: u32) -> u32 {
+    let mut out_idx = u32::MAX;
+    let res = with_input_bytes(ptr, len, |bytes| {
+        out_idx = store::push_staged_blob(bytes.to_vec());
+        write_ok(Vec::new(), Vec::new())
+    });
+    if res != 0 {
+        u32::MAX
+    } else {
+        out_idx
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenSafetyLimits {

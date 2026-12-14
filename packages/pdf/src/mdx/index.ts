@@ -292,6 +292,29 @@ export async function convertMdxToPdf(
 
 export const mdxToPdf = convertMdxToPdf;
 
+function findClosingBackticks(
+  line: string,
+  from: number,
+  tickCount: number,
+): number {
+  let idx = from;
+  while (idx < line.length) {
+    if (line[idx] === "`") {
+      let run = 0;
+      while (idx + run < line.length && line[idx + run] === "`") {
+        run++;
+      }
+      if (run === tickCount) {
+        return idx;
+      }
+      idx += run;
+      continue;
+    }
+    idx++;
+  }
+  return -1;
+}
+
 function escapeInlineMdxLine(line: string): string {
   let out = "";
   let i = 0;
@@ -302,7 +325,7 @@ function escapeInlineMdxLine(line: string): string {
         tickCount++;
       }
       const ticks = "`".repeat(tickCount);
-      const closeIdx = line.indexOf(ticks, i + tickCount);
+      const closeIdx = findClosingBackticks(line, i + tickCount, tickCount);
       if (closeIdx !== -1) {
         out += line.slice(i, closeIdx + tickCount);
         i = closeIdx + tickCount;
@@ -317,7 +340,7 @@ function escapeInlineMdxLine(line: string): string {
     out += seg
       .replace(/\{/g, "\\{")
       .replace(/\}/g, "\\}")
-      .replace(/<(?=[A-Za-z/!>])/g, "\\<");
+      .replace(/<(?=[A-Za-z_$/!>])/g, "\\<");
     if (nextTick === -1) {
       break;
     }
@@ -326,11 +349,17 @@ function escapeInlineMdxLine(line: string): string {
   return out;
 }
 
-export function escapeMdxText(markdown: string): string {
+export function escapeMdxText(
+  markdown: string,
+  options?: { readonly includeFrontmatter?: boolean | undefined },
+): string {
   // Escape bare JSX/expression delimiters outside YAML frontmatter, fenced code blocks, and inline code spans so output is valid MDX.
   const lines = markdown.split("\n");
   let startIdx = 0;
-  if ((lines[0] ?? "").trim() === "---") {
+  if (
+    (options?.includeFrontmatter ?? true) &&
+    (lines[0] ?? "").trim() === "---"
+  ) {
     for (let j = 1; j < lines.length; j++) {
       if ((lines[j] ?? "").trim() === "---") {
         startIdx = j + 1;
@@ -338,20 +367,19 @@ export function escapeMdxText(markdown: string): string {
       }
     }
   }
-  const fenceRe = /^(`{3,}|~{3,})/;
+  const fenceRe = /^ {0,3}(`{3,}|~{3,})/;
   let fenceMarker: string | null = null;
   return lines
     .map((line, idx) => {
       if (idx < startIdx) return line;
-      const trimmed = line.trim();
-      const fenceMatch = fenceRe.exec(trimmed);
+      const fenceMatch = fenceRe.exec(line);
       if (fenceMarker !== null) {
         if (
           fenceMatch !== null &&
           fenceMatch[1] !== undefined &&
           fenceMatch[1][0] === fenceMarker[0] &&
           fenceMatch[1].length >= fenceMarker.length &&
-          trimmed.slice(fenceMatch[1].length).trim().length === 0
+          line.slice(fenceMatch[0].length).trim().length === 0
         ) {
           fenceMarker = null;
         }
@@ -361,9 +389,12 @@ export function escapeMdxText(markdown: string): string {
         fenceMarker = fenceMatch[1];
         return line;
       }
+      const isImportExport = /^\s*(?:import|export)(?:[\s"'`*{/(\\]|$)/.test(
+        line,
+      );
       const escaped = escapeInlineMdxLine(line);
-      return /^(?:import|export)\s+/.test(escaped.trimStart())
-        ? escaped.replace(/^(\s*)(import|export)(\s+)/, "$1\\$2$3")
+      return isImportExport
+        ? escaped.replace(/^(\s*)(import|export)/, "$1\\$2")
         : escaped;
     })
     .join("\n");
@@ -389,7 +420,9 @@ export async function convertPdfToMdx(
   }
 
   return {
-    mdx: escapeMdxText(md.markdown),
+    mdx: escapeMdxText(md.markdown, {
+      includeFrontmatter: options.includeFrontmatter ?? true,
+    }),
     frontmatter: fm,
     warnings: md.warnings.map((w) => w.message),
   };

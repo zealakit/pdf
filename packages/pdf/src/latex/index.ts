@@ -191,14 +191,13 @@ function unpackAssets(
 
 function serializeFonts(
   fonts?: Readonly<Record<string, FontSource>>,
-): Record<string, number[]> | undefined {
+): Record<string, Uint8Array> | undefined {
   if (fonts === undefined) {
     return undefined;
   }
-  const out: Record<string, number[]> = {};
+  const out: Record<string, Uint8Array> = {};
   for (const [k, v] of Object.entries(fonts)) {
-    const u8 = v instanceof Uint8Array ? v : new Uint8Array(v);
-    out[k] = Array.from(u8);
+    out[k] = v instanceof Uint8Array ? v : new Uint8Array(v);
   }
   return out;
 }
@@ -206,7 +205,7 @@ function serializeFonts(
 async function withFontLoaderRetry<T>(
   fonts: Readonly<Record<string, FontSource>> | undefined,
   fontLoader: FontLoader | undefined,
-  run: (mergedFonts: Record<string, number[]> | undefined) => Promise<T>,
+  run: (mergedFonts: Record<string, Uint8Array> | undefined) => Promise<T>,
 ): Promise<T> {
   let merged = serializeFonts(fonts);
   try {
@@ -223,7 +222,7 @@ async function withFontLoaderRetry<T>(
       if (loaded !== null) {
         const u8 =
           loaded instanceof Uint8Array ? loaded : new Uint8Array(loaded);
-        merged = { ...merged, [fontName]: Array.from(u8) };
+        merged = { ...merged, [fontName]: u8 };
         return await run(merged);
       }
     }
@@ -280,14 +279,14 @@ async function resolveLatexAssets(
   latex: string,
   options?: LatexToPdfOptions,
 ): Promise<{
-  readonly resolvedImages: Readonly<Record<string, number[]>>;
+  readonly resolvedImages: Readonly<Record<string, Uint8Array>>;
   readonly assetWarnings: readonly {
     readonly code: string;
     readonly message: string;
     readonly target: string;
   }[];
 }> {
-  const resolvedImages: Record<string, number[]> = {};
+  const resolvedImages: Record<string, Uint8Array> = {};
   const assetWarnings: {
     readonly code: string;
     readonly message: string;
@@ -298,7 +297,7 @@ async function resolveLatexAssets(
   if (options?.assets !== undefined) {
     for (const [k, bytes] of Object.entries(options.assets)) {
       if (bytes.byteLength > 0 && bytes.byteLength <= MAX_LATEX_ASSET_BYTES) {
-        resolvedImages[k.trim()] = Array.from(bytes);
+        resolvedImages[k.trim()] = bytes;
       }
     }
   }
@@ -357,7 +356,7 @@ async function resolveLatexAssets(
       if (loaded !== undefined && loaded.byteLength > MAX_LATEX_ASSET_BYTES) {
         throw new Error("asset_too_large");
       } else if (loaded !== undefined && loaded.byteLength > 0) {
-        resolvedImages[target] = Array.from(loaded);
+        resolvedImages[target] = loaded;
       } else if (loaded !== undefined && loaded.byteLength === 0) {
         throw new Error("empty_asset");
       }

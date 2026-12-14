@@ -131,13 +131,13 @@ pub fn parse_css_color(raw: Option<&str>, default: (f64, f64, f64)) -> (f64, f64
         return default;
     };
     if let Some(hex) = s.strip_prefix('#') {
-        if hex.len() == 3 {
+        if hex.is_ascii() && hex.len() == 3 {
             let r = u8::from_str_radix(&hex[0..1], 16).unwrap_or(0) * 17;
             let g = u8::from_str_radix(&hex[1..2], 16).unwrap_or(0) * 17;
             let b = u8::from_str_radix(&hex[2..3], 16).unwrap_or(0) * 17;
             return (f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0);
         }
-        if hex.len() >= 6 {
+        if hex.is_ascii() && hex.len() >= 6 {
             let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(0);
             let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(0);
             let b = u8::from_str_radix(&hex[4..6], 16).unwrap_or(0);
@@ -578,7 +578,7 @@ struct VectorResources {
 
 fn parse_hex_rgb_vec(hex: &str) -> (f64, f64, f64) {
     let clean = hex.trim().trim_start_matches('#');
-    if clean.len() >= 6 {
+    if clean.is_ascii() && clean.len() >= 6 {
         let r = u8::from_str_radix(&clean[0..2], 16).unwrap_or(0) as f64 / 255.0;
         let g = u8::from_str_radix(&clean[2..4], 16).unwrap_or(0) as f64 / 255.0;
         let b = u8::from_str_radix(&clean[4..6], 16).unwrap_or(0) as f64 / 255.0;

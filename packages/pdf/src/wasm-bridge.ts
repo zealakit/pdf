@@ -12,6 +12,8 @@ type WasmExports = {
   readonly dealloc_bytes: (ptr: number, len: number) => void;
   readonly result_header_ptr: () => number;
   readonly shrink_last_output?: (thresholdBytes: number) => void;
+  readonly pdf_clear_binary_blobs?: () => void;
+  readonly pdf_push_binary_blob?: (ptr: number, len: number) => number;
   readonly pdf_open: (
     ptr: number,
     len: number,
@@ -512,6 +514,50 @@ export async function callCoreHandleOptsJson<T>(
   return JSON.parse(metaText) as T;
 }
 
+function encodeJsonWithBlobs(
+  exp: WasmExports,
+  value: unknown,
+): { readonly bytes: Uint8Array; readonly cleanup: () => void } {
+  const pushBlob = exp.pdf_push_binary_blob;
+  const clearBlobs = exp.pdf_clear_binary_blobs;
+  if (typeof pushBlob !== "function" || typeof clearBlobs !== "function") {
+    return {
+      bytes: textEncoder.encode(
+        JSON.stringify(value, (_k, v) =>
+          v instanceof Uint8Array ? Array.from(v) : v,
+        ),
+      ),
+      cleanup: () => undefined,
+    };
+  }
+  clearBlobs();
+  let json: string;
+  try {
+    json = JSON.stringify(value, (_key, val) => {
+      if (val instanceof Uint8Array) {
+        let blobIdx = 0xffffffff;
+        withAlloc(exp, val, (ptr, len) => {
+          blobIdx = pushBlob(ptr, len);
+        });
+        if (blobIdx !== 0xffffffff) {
+          return { __blob: blobIdx };
+        }
+        return Array.from(val);
+      }
+      return val;
+    });
+  } catch (err) {
+    clearBlobs();
+    throw err;
+  }
+  return {
+    bytes: textEncoder.encode(json),
+    cleanup: () => {
+      clearBlobs();
+    },
+  };
+}
+
 export async function callCoreHandleOptsBytes(
   fnName:
     | "pdf_split"
@@ -530,12 +576,16 @@ export async function callCoreHandleOptsBytes(
   opts: unknown,
 ): Promise<Uint8Array> {
   const exp = await ensureCoreWasm();
-  const optsBytes = textEncoder.encode(JSON.stringify(opts));
+  const { bytes: optsBytes, cleanup } = encodeJsonWithBlobs(exp, opts);
   let out: Uint8Array = new Uint8Array(0);
-  withAlloc(exp, optsBytes, (oPtr, oLen) => {
-    exp[fnName](handleId, oPtr, oLen);
-    out = readResult(exp).out;
-  });
+  try {
+    withAlloc(exp, optsBytes, (oPtr, oLen) => {
+      exp[fnName](handleId, oPtr, oLen);
+      out = readResult(exp).out;
+    });
+  } finally {
+    cleanup();
+  }
   return out;
 }
 
@@ -568,12 +618,16 @@ export async function callCoreGenerateWithMeta(spec: unknown): Promise<{
   readonly pageCount: number;
 }> {
   const exp = await ensureCoreWasm();
-  const specBytes = textEncoder.encode(JSON.stringify(spec));
+  const { bytes: specBytes, cleanup } = encodeJsonWithBlobs(exp, spec);
   let res: { readonly out: Uint8Array; readonly metaText: string } | undefined;
-  withAlloc(exp, specBytes, (sPtr, sLen) => {
-    exp.pdf_generate(sPtr, sLen);
-    res = readResult(exp);
-  });
+  try {
+    withAlloc(exp, specBytes, (sPtr, sLen) => {
+      exp.pdf_generate(sPtr, sLen);
+      res = readResult(exp);
+    });
+  } finally {
+    cleanup();
+  }
   const parsed = res?.metaText
     ? (JSON.parse(res.metaText) as { readonly pageCount?: number })
     : {};
@@ -589,12 +643,16 @@ export async function callCoreConvertHtml(spec: unknown): Promise<{
   readonly warnings: readonly unknown[];
 }> {
   const exp = await ensureCoreWasm();
-  const specBytes = textEncoder.encode(JSON.stringify(spec));
+  const { bytes: specBytes, cleanup } = encodeJsonWithBlobs(exp, spec);
   let res: { readonly out: Uint8Array; readonly metaText: string } | undefined;
-  withAlloc(exp, specBytes, (sPtr, sLen) => {
-    exp.pdf_convert_html(sPtr, sLen);
-    res = readResult(exp);
-  });
+  try {
+    withAlloc(exp, specBytes, (sPtr, sLen) => {
+      exp.pdf_convert_html(sPtr, sLen);
+      res = readResult(exp);
+    });
+  } finally {
+    cleanup();
+  }
   const meta = JSON.parse(res?.metaText ?? "{}") as {
     readonly pageCount?: number;
     readonly warnings?: readonly unknown[];
@@ -613,12 +671,16 @@ export async function callCoreConvertLatex(spec: unknown): Promise<{
   readonly warnings: readonly unknown[];
 }> {
   const exp = await ensureCoreWasm();
-  const specBytes = textEncoder.encode(JSON.stringify(spec));
+  const { bytes: specBytes, cleanup } = encodeJsonWithBlobs(exp, spec);
   let res: { readonly out: Uint8Array; readonly metaText: string } | undefined;
-  withAlloc(exp, specBytes, (sPtr, sLen) => {
-    exp.pdf_convert_latex(sPtr, sLen);
-    res = readResult(exp);
-  });
+  try {
+    withAlloc(exp, specBytes, (sPtr, sLen) => {
+      exp.pdf_convert_latex(sPtr, sLen);
+      res = readResult(exp);
+    });
+  } finally {
+    cleanup();
+  }
   const meta = JSON.parse(res?.metaText ?? "{}") as {
     readonly pageCount?: number;
     readonly diagnostics?: readonly unknown[];

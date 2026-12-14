@@ -33,9 +33,9 @@ if (existsSync(packagesDir)) {
         failures.push(
           `${dirName}: missing @zealakit/pdf ^${expectedVersion} peer`,
         );
-      if (pkg.peerDependencies?.["@zealakit/ui-engine"] !== "^1.0.0-beta.3")
+      if (pkg.peerDependencies?.["@zealakit/ui-engine"] !== "^1.0.0-beta.4")
         failures.push(
-          `${dirName}: missing @zealakit/ui-engine ^1.0.0-beta.3 peer`,
+          `${dirName}: missing @zealakit/ui-engine ^1.0.0-beta.4 peer`,
         );
     }
   }

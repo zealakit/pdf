@@ -104,3 +104,40 @@ fn rejects_canvas_area_exceeding_12m_unless_tiled_with_clip_rect_ec_pdf_08() {
     assert_eq!(tile_meta.width_px, 500);
     assert_eq!(tile_meta.height_px, 500);
 }
+
+#[test]
+fn rejects_50x_4096x4096_gray_image_allocation_bombs() {
+    let mut xobj_entries = String::new();
+    let mut do_ops = String::new();
+    let mut objs = vec![
+        (1u32, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
+        (2u32, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec()),
+    ];
+    for i in 0..50u32 {
+        let oid = 5 + i;
+        xobj_entries.push_str(&format!("/Im{i} {oid} 0 R "));
+        do_ops.push_str(&format!("/Im{i} Do\n"));
+        objs.push((
+            oid,
+            b"<< /Type /XObject /Subtype /Image /Width 4096 /Height 4096 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\n\x00\nendstream".to_vec(),
+        ));
+    }
+    objs.push((
+        3,
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /XObject << {xobj_entries} >> >> >>"
+        )
+        .into_bytes(),
+    ));
+    objs.push((
+        4,
+        format!(
+            "<< /Length {} >>\nstream\n{do_ops}\nendstream",
+            do_ops.len()
+        )
+        .into_bytes(),
+    ));
+    let pdf = build_pdf(&objs);
+    let err = render_pdf_page(&pdf, 0, &RenderOpts::default()).unwrap_err();
+    assert_eq!(err.code, "PDF1007_DECOMPRESSION_BOMB");
+}

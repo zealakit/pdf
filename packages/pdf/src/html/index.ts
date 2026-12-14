@@ -72,14 +72,13 @@ export type HtmlToPdfResult = {
 
 function serializeFonts(
   fonts?: Readonly<Record<string, FontSource>>,
-): Record<string, number[]> | undefined {
+): Record<string, Uint8Array> | undefined {
   if (fonts === undefined) {
     return undefined;
   }
-  const out: Record<string, number[]> = {};
+  const out: Record<string, Uint8Array> = {};
   for (const [k, v] of Object.entries(fonts)) {
-    const u8 = v instanceof Uint8Array ? v : new Uint8Array(v);
-    out[k] = Array.from(u8);
+    out[k] = v instanceof Uint8Array ? v : new Uint8Array(v);
   }
   return out;
 }
@@ -87,7 +86,7 @@ function serializeFonts(
 async function withFontLoaderRetry<T>(
   fonts: Readonly<Record<string, FontSource>> | undefined,
   fontLoader: FontLoader | undefined,
-  run: (mergedFonts: Record<string, number[]> | undefined) => Promise<T>,
+  run: (mergedFonts: Record<string, Uint8Array> | undefined) => Promise<T>,
 ): Promise<T> {
   let merged = serializeFonts(fonts);
   try {
@@ -104,7 +103,7 @@ async function withFontLoaderRetry<T>(
       if (loaded !== null) {
         const u8 =
           loaded instanceof Uint8Array ? loaded : new Uint8Array(loaded);
-        merged = { ...merged, [fontName]: Array.from(u8) };
+        merged = { ...merged, [fontName]: u8 };
         return await run(merged);
       }
     }
@@ -133,7 +132,7 @@ export async function convertHtmlToPdfWithReport(
     readonly message: string;
     readonly target?: string | undefined;
   }[] = [];
-  let resolvedImages: Readonly<Record<string, number[]>> = {};
+  let resolvedImages: Readonly<Record<string, Uint8Array>> = {};
 
   if (typeof input === "string") {
     html = input;

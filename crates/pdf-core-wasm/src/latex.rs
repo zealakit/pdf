@@ -32,7 +32,9 @@ pub struct LatexConvertInput {
     pub strict_mode: Option<bool>,
     pub max_macro_depth: Option<usize>,
     pub max_macro_expansions: Option<usize>,
+    #[serde(default, deserialize_with = "crate::store::deserialize_opt_font_map")]
     pub fonts: Option<BTreeMap<String, Vec<u8>>>,
+    #[serde(default, deserialize_with = "crate::store::deserialize_opt_font_map")]
     pub resolved_images: Option<BTreeMap<String, Vec<u8>>>,
     pub asset_warnings: Option<Vec<AssetWarningInput>>,
     pub on_asset_error: Option<String>,

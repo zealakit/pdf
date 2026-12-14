@@ -111,7 +111,7 @@ pub enum PdfBlockInput {
     },
     #[serde(rename_all = "camelCase")]
     Image {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "crate::store::deserialize_opt_bytes_or_blob")]
         bytes: Option<Vec<u8>>,
         #[serde(default)]
         bytes_offset: usize,
@@ -208,6 +208,7 @@ pub enum PdfPatternSpec {
         id: String,
         width_pt: f64,
         height_pt: f64,
+        #[serde(deserialize_with = "crate::store::deserialize_bytes_or_blob")]
         image_bytes: Vec<u8>,
     },
 }
@@ -237,6 +238,7 @@ pub struct GeneratePdfInput {
     pub patterns: Option<Vec<PdfPatternSpec>>,
     pub form_x_objects: Option<Vec<PdfFormXObjectSpec>>,
     pub subset_fonts: Option<bool>,
+    #[serde(default, deserialize_with = "crate::store::deserialize_opt_font_map")]
     pub fonts: Option<BTreeMap<String, Vec<u8>>>,
 }
 

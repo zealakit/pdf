@@ -34,10 +34,12 @@ pub struct HtmlConvertInput {
     pub orientation: Option<String>,
     pub margins_pt: Option<MarginsPt>,
     pub pagination: Option<PdfPaginationPolicyInput>,
+    #[serde(default, deserialize_with = "crate::store::deserialize_opt_font_map")]
     pub fonts: Option<BTreeMap<String, Vec<u8>>>,
     pub asset_warnings: Option<Vec<AssetWarningInput>>,
     pub title: Option<String>,
     pub metadata: Option<MetadataPatchInput>,
+    #[serde(default, deserialize_with = "crate::store::deserialize_opt_font_map")]
     pub resolved_images: Option<BTreeMap<String, Vec<u8>>>,
     pub on_asset_error: Option<String>,
 }

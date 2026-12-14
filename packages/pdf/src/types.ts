@@ -153,6 +153,7 @@ export type PdfRuntimeConfig = {
   readonly maxWorkers?: number | undefined;
   readonly idleTimeoutMs?: number | undefined;
   readonly workerUrl?: URL | string | undefined;
+  readonly workerFactory?: (() => Worker) | undefined;
 };
 
 export type PdfOpenOptions = {

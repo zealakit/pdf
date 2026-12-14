@@ -10,7 +10,7 @@ use crate::fonts::{
 use crate::forms::apply_form_values_into;
 use crate::incremental::write_incremental_update;
 use crate::inspect::{inspect_document, PdfRectPt};
-use crate::manipulate::{serialize_pdf, strip_dangerous_actions};
+use crate::manipulate::{gc_unreachable_objects, serialize_pdf, strip_dangerous_actions};
 use crate::parser::{PdfObjId, PdfObject, XrefFormat};
 use crate::redact::{apply_redactions, RedactionInput};
 use crate::store::PdfDocContext;
@@ -131,6 +131,7 @@ pub enum PdfAnnotationInput {
         id: String,
         page_index: usize,
         rect_pt: PdfRectPt,
+        #[serde(deserialize_with = "crate::store::deserialize_bytes_or_blob")]
         image_bytes: Vec<u8>,
     },
     #[serde(rename_all = "camelCase")]
@@ -138,6 +139,7 @@ pub enum PdfAnnotationInput {
         id: String,
         page_index: usize,
         rect_pt: PdfRectPt,
+        #[serde(default, deserialize_with = "crate::store::deserialize_opt_bytes_or_blob")]
         image_bytes: Option<Vec<u8>>,
         strokes: Option<Vec<Vec<PdfPoint>>>,
         signer_name: Option<String>,
@@ -252,6 +254,7 @@ pub struct ImageReplacementInput {
     pub page_index: usize,
     pub target_image_id: Option<String>,
     pub rect_pt: Option<PdfRectPt>,
+    #[serde(deserialize_with = "crate::store::deserialize_bytes_or_blob")]
     pub image_bytes: Vec<u8>,
     pub mime_type: Option<String>,
 }
@@ -293,6 +296,7 @@ pub struct ApplyEditsOpts {
     pub save_mode: Option<SaveModeInput>,
     pub flatten: Option<bool>,
     pub subset_fonts: Option<bool>,
+    #[serde(default, deserialize_with = "crate::store::deserialize_opt_font_map")]
     pub fonts: Option<BTreeMap<String, Vec<u8>>>,
     pub strip_dangerous_actions: Option<bool>,
 }
@@ -886,6 +890,7 @@ pub fn apply_edits_and_export(
             ctx,
             model,
             &mut objects,
+            &mut trailer,
             redactions,
             &subset_font,
             &mut next_id,
@@ -938,6 +943,10 @@ pub fn apply_edits_and_export(
 
     if opts.strip_dangerous_actions.unwrap_or(true) {
         strip_dangerous_actions(&mut objects, &trailer);
+    }
+
+    if !redactions.is_empty() {
+        gc_unreachable_objects(&mut objects, &trailer);
     }
 
     Ok(serialize_pdf(&objects, &trailer))

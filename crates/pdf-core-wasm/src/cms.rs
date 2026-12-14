@@ -277,7 +277,7 @@ fn sig_alg_identifier(sig_alg: &str, hash_alg: &str) -> Vec<u8> {
 fn format_asn1_time_iso(node: &DerNode<'_>) -> String {
     let raw = String::from_utf8_lossy(node.content);
     let b = raw.as_bytes();
-    if node.tag == 0x17 && b.len() >= 12 {
+    if raw.is_ascii() && node.tag == 0x17 && b.len() >= 12 {
         // UTCTime: YYMMDDHHMMSSZ
         let yy: u16 = raw[0..2].parse().unwrap_or(0);
         let year = if yy < 50 { 2000 + yy } else { 1900 + yy };
@@ -290,7 +290,7 @@ fn format_asn1_time_iso(node: &DerNode<'_>) -> String {
             &raw[10..12]
         );
     }
-    if node.tag == 0x18 && b.len() >= 14 {
+    if raw.is_ascii() && node.tag == 0x18 && b.len() >= 14 {
         // GeneralizedTime: YYYYMMDDHHMMSSZ
         return format!(
             "{}-{}-{}T{}:{}:{}Z",
@@ -745,11 +745,20 @@ pub fn finalize_pades_sign(
 
     let hex_start = opts.byte_range[1];
     let hex_end = opts.byte_range[2];
-    if hex_end <= hex_start + 2 || hex_end > pdf_bytes.len() {
+    let Some(min_end) = hex_start.checked_add(2) else {
+        return Err(PdfWasmError::signature_invalid("finalize", "Invalid byteRange"));
+    };
+    if hex_end <= min_end || hex_end > pdf_bytes.len() {
         return Err(PdfWasmError::signature_invalid("finalize", "Invalid byteRange"));
     }
     let hex_str = hex_encode(&content_info);
     let target_slice = &mut pdf_bytes[hex_start + 1..hex_end - 1];
+    if hex_str.len() > target_slice.len() {
+        return Err(PdfWasmError::signature_size_exceeded(
+            content_info.len(),
+            target_slice.len() / 2,
+        ));
+    }
     target_slice[..hex_str.len()].copy_from_slice(hex_str.as_bytes());
     Ok(pdf_bytes)
 }

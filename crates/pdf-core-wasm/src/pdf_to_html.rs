@@ -326,7 +326,13 @@ pub fn export_pdf_to_html(
                     }
                     ExportBlock::Table { table } => {
                         p_html.push_str("<table>");
-                        for r in 0..table.row_count {
+                        let mut grid = vec![vec![""; table.col_count]; table.row_count];
+                        for cell in &table.cells {
+                            if cell.row < table.row_count && cell.col < table.col_count {
+                                grid[cell.row][cell.col] = cell.text.as_str();
+                            }
+                        }
+                        for (r, row) in grid.iter().enumerate() {
                             if r == 0 {
                                 p_html.push_str("<thead><tr>");
                             } else {
@@ -335,13 +341,7 @@ pub fn export_pdf_to_html(
                                 }
                                 p_html.push_str("<tr>");
                             }
-                            for c in 0..table.col_count {
-                                let cell_txt = table
-                                    .cells
-                                    .iter()
-                                    .find(|cell| cell.row == r && cell.col == c)
-                                    .map(|cell| cell.text.as_str())
-                                    .unwrap_or("");
+                            for cell_txt in row {
                                 let tag = if r == 0 { "th" } else { "td" };
                                 let _ = write!(p_html, "<{tag}>{}</{tag}>", escape_html(cell_txt));
                             }

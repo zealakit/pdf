@@ -137,7 +137,7 @@ async function resolveImageUrl(
   onAssetError: "placeholder" | "omit" | "throw",
   signal: AbortSignal | undefined,
   warnings: HtmlAssetWarning[],
-  resolvedImages: Record<string, number[]>,
+  resolvedImages: Record<string, Uint8Array>,
   budget?: { assets: number; totalBytes: number },
 ): Promise<boolean> {
   if (Object.hasOwn(resolvedImages, rawSrc)) {
@@ -206,7 +206,7 @@ async function resolveImageUrl(
       budget.totalBytes += bytes.byteLength;
     }
     if (bytes.byteLength > 0) {
-      resolvedImages[rawSrc] = Array.from(bytes);
+      resolvedImages[rawSrc] = bytes;
     }
     return true;
   } catch (err) {
@@ -242,7 +242,7 @@ async function walkNode(
     readonly onAssetError: "placeholder" | "omit" | "throw";
     readonly signal?: AbortSignal | undefined;
     readonly warnings: HtmlAssetWarning[];
-    readonly resolvedImages: Record<string, number[]>;
+    readonly resolvedImages: Record<string, Uint8Array>;
     readonly budget: { assets: number; totalBytes: number };
   },
   depth = 0,
@@ -339,7 +339,7 @@ export async function captureElementSnapshot(
 ): Promise<{
   readonly snapshot: PdfDomSnapshot;
   readonly assetWarnings: readonly HtmlAssetWarning[];
-  readonly resolvedImages: Readonly<Record<string, number[]>>;
+  readonly resolvedImages: Readonly<Record<string, Uint8Array>>;
 }> {
   const doc = element.ownerDocument;
   const view = doc?.defaultView as ViewReflect | undefined;
@@ -358,7 +358,7 @@ export async function captureElementSnapshot(
   }
 
   const assetWarnings: HtmlAssetWarning[] = [];
-  const resolvedImages: Record<string, number[]> = {};
+  const resolvedImages: Record<string, Uint8Array> = {};
   const budget = { assets: 0, totalBytes: 0 };
   const root = await walkNode(element as unknown as DomNodeReflect, view, {
     baseUrl: options.baseUrl,
@@ -404,12 +404,12 @@ export async function checkHtmlStringAssets(
   },
 ): Promise<{
   readonly warnings: readonly HtmlAssetWarning[];
-  readonly resolvedImages: Readonly<Record<string, number[]>>;
+  readonly resolvedImages: Readonly<Record<string, Uint8Array>>;
 }> {
   const warnings: HtmlAssetWarning[] = [];
-  const resolvedImages: Record<string, number[]> = Object.create(
+  const resolvedImages: Record<string, Uint8Array> = Object.create(
     null,
-  ) as Record<string, number[]>;
+  ) as Record<string, Uint8Array>;
   if (options.preloadedAssets !== undefined) {
     let preloadedBytes = 0;
     for (const [key, bytes] of Object.entries(options.preloadedAssets)) {
@@ -422,7 +422,7 @@ export async function checkHtmlStringAssets(
         preloadedBytes + bytes.byteLength <= DEFAULT_MAX_TOTAL_ASSET_BYTES
       ) {
         preloadedBytes += bytes.byteLength;
-        resolvedImages[key] = Array.from(bytes);
+        resolvedImages[key] = bytes;
       }
     }
   }

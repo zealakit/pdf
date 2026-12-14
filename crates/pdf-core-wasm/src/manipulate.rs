@@ -310,6 +310,34 @@ fn collect_refs(obj: &PdfObject, skip_parent: bool, out: &mut Vec<PdfObjId>) {
     }
 }
 
+/// Remove all objects not reachable from trailer `/Root` or `/Info`.
+pub fn gc_unreachable_objects(objects: &mut BTreeMap<PdfObjId, PdfObject>, trailer: &PdfDict) {
+    let mut visited: BTreeSet<PdfObjId> = BTreeSet::new();
+    let mut queue: VecDeque<PdfObjId> = VecDeque::new();
+    for key in ["Root", "Info"] {
+        if let Some(id) = trailer.get(key).and_then(PdfObject::as_ref) {
+            if visited.insert(id) {
+                queue.push_back(id);
+            }
+        }
+    }
+    if visited.is_empty() {
+        return;
+    }
+    while let Some(id) = queue.pop_front() {
+        if let Some(obj) = objects.get(&id) {
+            let mut refs = Vec::new();
+            collect_refs(obj, false, &mut refs);
+            for r in refs {
+                if visited.insert(r) {
+                    queue.push_back(r);
+                }
+            }
+        }
+    }
+    objects.retain(|id, _| visited.contains(id));
+}
+
 fn rewrite_refs_in_obj(obj: &mut PdfObject, map: &BTreeMap<PdfObjId, PdfObjId>) {
     match obj {
         PdfObject::Ref(o, g) => {

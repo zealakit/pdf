@@ -1,4 +1,6 @@
+use core::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use pdf_common::error::PdfWasmError;
 use pdf_core_wasm::fonts::EMBEDDED_FONT_BYTES;
@@ -182,13 +184,13 @@ fn parse_tounicode_cmap(cmap: &[u8]) -> FontCMap {
 enum XObjResource {
     Form {
         fonts: BTreeMap<String, FontCMap>,
-        xobjs: BTreeMap<String, XObjResource>,
+        xobjs: BTreeMap<String, Rc<XObjResource>>,
         stream: Vec<u8>,
     },
     Image {
         width: u32,
         height: u32,
-        rgba: Vec<u8>,
+        pixmap: Option<Pixmap>,
     },
 }
 
@@ -447,12 +449,31 @@ fn decode_image_xobject(
     obj_id: (u32, u16),
     limits: &ResolvedLimits,
     total_decompressed: &mut usize,
-) -> Option<XObjResource> {
-    let w = dict.get("Width").and_then(PdfObject::as_i64)? as u32;
-    let h = dict.get("Height").and_then(PdfObject::as_i64)? as u32;
-    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 16_777_216 {
-        return None;
+) -> Result<Option<XObjResource>, PdfWasmError> {
+    let Some(w) = dict.get("Width").and_then(PdfObject::as_i64).and_then(|v| u32::try_from(v).ok()) else {
+        return Ok(None);
+    };
+    let Some(h) = dict.get("Height").and_then(PdfObject::as_i64).and_then(|v| u32::try_from(v).ok()) else {
+        return Ok(None);
+    };
+    let Some(px_count) = (w as usize).checked_mul(h as usize) else {
+        return Err(PdfWasmError::decompression_bomb(usize::MAX, limits.max_total_decompressed_bytes));
+    };
+    if w == 0
+        || h == 0
+        || w as usize > pdf_common::limits::DEFAULT_MAX_IMAGE_DIM
+        || h as usize > pdf_common::limits::DEFAULT_MAX_IMAGE_DIM
+        || px_count > pdf_common::limits::DEFAULT_MAX_IMAGE_PIXELS
+    {
+        return Err(PdfWasmError::decompression_bomb(
+            px_count.saturating_mul(4),
+            limits.max_total_decompressed_bytes,
+        ));
     }
+    let Some(rgba_len) = px_count.checked_mul(4) else {
+        return Err(PdfWasmError::decompression_bomb(usize::MAX, limits.max_total_decompressed_bytes));
+    };
+
     let filter_name = dict.get("Filter").and_then(PdfObject::as_name).or_else(|| {
         dict.get("Filter")
             .and_then(PdfObject::as_array)
@@ -461,58 +482,86 @@ fn decode_image_xobject(
     });
 
     if filter_name == Some("DCTDecode") {
+        let decrypted_buf;
+        let jpeg_bytes = if sec.is_encrypted {
+            decrypted_buf = pdf_core_wasm::decrypt::decrypt_bytes(sec, obj_id.0, obj_id.1, raw_data);
+            &decrypted_buf[..]
+        } else {
+            raw_data
+        };
         let jpeg_opts = zune_jpeg::zune_core::options::DecoderOptions::default()
             .set_max_width(pdf_common::limits::DEFAULT_MAX_IMAGE_DIM)
             .set_max_height(pdf_common::limits::DEFAULT_MAX_IMAGE_DIM);
         let mut decoder = JpegDecoder::new_with_options(
-            zune_jpeg::zune_core::bytestream::ZCursor::new(raw_data),
+            zune_jpeg::zune_core::bytestream::ZCursor::new(jpeg_bytes),
             jpeg_opts,
         );
-        if let Ok(pixels) = decoder.decode() {
-            if let Some(info) = decoder.info() {
-                let iw = u32::from(info.width);
-                let ih = u32::from(info.height);
-                let px_total = (iw as usize).saturating_mul(ih as usize);
-                if iw == 0
-                    || ih == 0
-                    || px_total > pdf_common::limits::DEFAULT_MAX_IMAGE_PIXELS
-                {
-                    return None;
-                }
-                let rgba_len = px_total.saturating_mul(4);
-                *total_decompressed = total_decompressed.saturating_add(rgba_len);
-                if *total_decompressed > limits.max_total_decompressed_bytes {
-                    return None;
-                }
-                let comps = pixels.len() / px_total.max(1);
-                let mut rgba = vec![255u8; rgba_len];
-                for i in 0..px_total {
-                    let dst = i * 4;
-                    if comps >= 3 {
-                        rgba[dst] = pixels[i * comps];
-                        rgba[dst + 1] = pixels[i * comps + 1];
-                        rgba[dst + 2] = pixels[i * comps + 2];
-                    } else if comps == 1 {
-                        let v = pixels[i];
-                        rgba[dst] = v;
-                        rgba[dst + 1] = v;
-                        rgba[dst + 2] = v;
-                    }
-                }
-                return Some(XObjResource::Image {
-                    width: iw,
-                    height: ih,
-                    rgba,
-                });
-            }
+        if decoder.decode_headers().is_err() {
+            return Ok(None);
         }
-        return None;
+        let Some(info) = decoder.info() else {
+            return Ok(None);
+        };
+        let iw = u32::from(info.width);
+        let ih = u32::from(info.height);
+        let Some(px_total) = (iw as usize).checked_mul(ih as usize) else {
+            return Err(PdfWasmError::decompression_bomb(usize::MAX, limits.max_total_decompressed_bytes));
+        };
+        if iw == 0
+            || ih == 0
+            || px_total > pdf_common::limits::DEFAULT_MAX_IMAGE_PIXELS
+        {
+            return Err(PdfWasmError::decompression_bomb(
+                px_total.saturating_mul(4),
+                limits.max_total_decompressed_bytes,
+            ));
+        }
+        let Some(dct_rgba_len) = px_total.checked_mul(4) else {
+            return Err(PdfWasmError::decompression_bomb(usize::MAX, limits.max_total_decompressed_bytes));
+        };
+        *total_decompressed = total_decompressed.saturating_add(dct_rgba_len);
+        if *total_decompressed > limits.max_total_decompressed_bytes {
+            return Err(PdfWasmError::decompression_bomb(
+                *total_decompressed,
+                limits.max_total_decompressed_bytes,
+            ));
+        }
+        if let Ok(pixels) = decoder.decode() {
+            let comps = pixels.len() / px_total.max(1);
+            let mut rgba = vec![255u8; dct_rgba_len];
+            for i in 0..px_total {
+                let dst = i * 4;
+                if comps >= 3 {
+                    rgba[dst] = pixels[i * comps];
+                    rgba[dst + 1] = pixels[i * comps + 1];
+                    rgba[dst + 2] = pixels[i * comps + 2];
+                } else if comps == 1 {
+                    let v = pixels[i];
+                    rgba[dst] = v;
+                    rgba[dst + 1] = v;
+                    rgba[dst + 2] = v;
+                }
+            }
+            let pixmap = IntSize::from_wh(iw, ih).and_then(|sz| Pixmap::from_vec(rgba, sz));
+            return Ok(Some(XObjResource::Image {
+                width: iw,
+                height: ih,
+                pixmap,
+            }));
+        }
+        return Ok(None);
     }
 
-    let decoded = decode_stream_bounded(dict, raw_data, obj_id, sec, false, limits, total_decompressed).ok()?;
-    let px_count = (w * h) as usize;
+    *total_decompressed = total_decompressed.saturating_add(rgba_len);
+    if *total_decompressed > limits.max_total_decompressed_bytes {
+        return Err(PdfWasmError::decompression_bomb(
+            *total_decompressed,
+            limits.max_total_decompressed_bytes,
+        ));
+    }
+    let decoded = decode_stream_bounded(dict, raw_data, obj_id, sec, false, limits, total_decompressed)?;
     let cs = dict.get("ColorSpace").and_then(PdfObject::as_name);
-    let mut rgba = vec![255u8; px_count * 4];
+    let mut rgba = vec![255u8; rgba_len];
     if cs == Some("DeviceGray") || decoded.len() == px_count {
         for i in 0..px_count.min(decoded.len()) {
             let v = decoded[i];
@@ -539,13 +588,14 @@ fn decode_image_xobject(
             rgba[i * 4 + 2] = decoded[i * 3 + 2];
         }
     } else {
-        return None;
+        return Ok(None);
     }
-    Some(XObjResource::Image {
+    let pixmap = IntSize::from_wh(w, h).and_then(|sz| Pixmap::from_vec(rgba, sz));
+    Ok(Some(XObjResource::Image {
         width: w,
         height: h,
-        rgba,
-    })
+        pixmap,
+    }))
 }
 
 fn collect_xobjects(
@@ -555,17 +605,24 @@ fn collect_xobjects(
     limits: &ResolvedLimits,
     total_decompressed: &mut usize,
     depth: usize,
-) -> BTreeMap<String, XObjResource> {
+    memo: &mut BTreeMap<(u32, u16), Rc<XObjResource>>,
+) -> Result<BTreeMap<String, Rc<XObjResource>>, PdfWasmError> {
     let mut out = BTreeMap::new();
     if depth >= 4 {
-        return out;
+        return Ok(out);
     }
     let Some(xobjs) = res_dict.get("XObject").and_then(|o| doc.resolve_dict(o)) else {
-        return out;
+        return Ok(out);
     };
     for (name, xobj) in xobjs {
+        let xid = xobj.as_ref().unwrap_or((0, 0));
+        if xid != (0, 0) {
+            if let Some(cached) = memo.get(&xid) {
+                out.insert(name.clone(), Rc::clone(cached));
+                continue;
+            }
+        }
         if let PdfObject::Stream { dict: xdict, data } = doc.resolve(xobj) {
-            let xid = xobj.as_ref().unwrap_or((0, 0));
             match xdict.get("Subtype").and_then(PdfObject::as_name) {
                 Some("Form") => {
                     if let Ok(decoded) = decode_stream_bounded(
@@ -590,15 +647,17 @@ fn collect_xobjects(
                             limits,
                             total_decompressed,
                             depth + 1,
-                        );
-                        out.insert(
-                            name.clone(),
-                            XObjResource::Form {
-                                fonts,
-                                xobjs: sub_xobjs,
-                                stream: decoded,
-                            },
-                        );
+                            memo,
+                        )?;
+                        let res = Rc::new(XObjResource::Form {
+                            fonts,
+                            xobjs: sub_xobjs,
+                            stream: decoded,
+                        });
+                        if xid != (0, 0) {
+                            memo.insert(xid, Rc::clone(&res));
+                        }
+                        out.insert(name.clone(), res);
                     }
                 }
                 Some("Image") => {
@@ -610,15 +669,87 @@ fn collect_xobjects(
                         xid,
                         limits,
                         total_decompressed,
-                    ) {
-                        out.insert(name.clone(), img);
+                    )? {
+                        let res = Rc::new(img);
+                        if xid != (0, 0) {
+                            memo.insert(xid, Rc::clone(&res));
+                        }
+                        out.insert(name.clone(), res);
                     }
                 }
                 _ => {}
             }
         }
     }
-    out
+    Ok(out)
+}
+
+struct CachedRenderDoc {
+    raw_bytes: Vec<u8>,
+    password: Option<String>,
+    max_input_bytes: usize,
+    max_page_count: usize,
+    max_stream_bytes: usize,
+    max_total_decompressed_bytes: usize,
+    max_object_depth: usize,
+    doc: Rc<PdfDocumentModel>,
+    sec: Rc<pdf_core_wasm::decrypt::SecurityContext>,
+}
+
+thread_local! {
+    static RENDER_DOC_CACHE: RefCell<Vec<CachedRenderDoc>> = const { RefCell::new(Vec::new()) };
+}
+
+fn get_or_parse_render_doc(
+    pdf_bytes: &[u8],
+    password: Option<&str>,
+    limits: &ResolvedLimits,
+) -> Result<(Rc<PdfDocumentModel>, Rc<pdf_core_wasm::decrypt::SecurityContext>), PdfWasmError> {
+    let hit = RENDER_DOC_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some(pos) = cache.iter().position(|entry| {
+            entry.raw_bytes.len() == pdf_bytes.len()
+                && entry.password.as_deref() == password
+                && entry.max_input_bytes == limits.max_input_bytes
+                && entry.max_page_count == limits.max_page_count
+                && entry.max_stream_bytes == limits.max_stream_bytes
+                && entry.max_total_decompressed_bytes == limits.max_total_decompressed_bytes
+                && entry.max_object_depth == limits.max_object_depth
+                && entry.raw_bytes == pdf_bytes
+        }) {
+            let entry = cache.remove(pos);
+            let res = (Rc::clone(&entry.doc), Rc::clone(&entry.sec));
+            cache.push(entry);
+            Some(res)
+        } else {
+            None
+        }
+    });
+    if let Some(res) = hit {
+        return Ok(res);
+    }
+
+    let (doc, sec) = pdf_core_wasm::parser::parse_pdf_document(pdf_bytes, password, limits)?;
+    let doc_rc = Rc::new(doc);
+    let sec_rc = Rc::new(sec);
+    RENDER_DOC_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.len() >= 4 {
+            cache.remove(0);
+        }
+        cache.push(CachedRenderDoc {
+            raw_bytes: pdf_bytes.to_vec(),
+            password: password.map(str::to_string),
+            max_input_bytes: limits.max_input_bytes,
+            max_page_count: limits.max_page_count,
+            max_stream_bytes: limits.max_stream_bytes,
+            max_total_decompressed_bytes: limits.max_total_decompressed_bytes,
+            max_object_depth: limits.max_object_depth,
+            doc: Rc::clone(&doc_rc),
+            sec: Rc::clone(&sec_rc),
+        });
+    });
+    Ok((doc_rc, sec_rc))
 }
 
 pub fn render_pdf_page(
@@ -637,8 +768,7 @@ pub fn render_pdf_page(
             max_object_depth: l.max_object_depth,
         }),
     });
-    let (doc, sec) =
-        pdf_core_wasm::parser::parse_pdf_document(pdf_bytes, opts.password.as_deref(), &limits)?;
+    let (doc, sec) = get_or_parse_render_doc(pdf_bytes, opts.password.as_deref(), &limits)?;
     if page_index >= doc.pages.len() {
         return Err(PdfWasmError::page_out_of_range(page_index, doc.pages.len()));
     }
@@ -728,10 +858,19 @@ pub fn render_pdf_page(
         .as_ref()
         .map(|rd| collect_font_cmaps(&doc, &sec, rd, &limits, &mut total_decompressed))
         .unwrap_or_default();
-    let xobjs = res_dict
-        .as_ref()
-        .map(|rd| collect_xobjects(&doc, &sec, rd, &limits, &mut total_decompressed, 0))
-        .unwrap_or_default();
+    let mut xobj_memo = BTreeMap::new();
+    let xobjs = match res_dict.as_ref() {
+        Some(rd) => collect_xobjects(
+            &doc,
+            &sec,
+            rd,
+            &limits,
+            &mut total_decompressed,
+            0,
+            &mut xobj_memo,
+        )?,
+        None => BTreeMap::new(),
+    };
     let face = Face::parse(EMBEDDED_FONT_BYTES, 0).ok();
 
     for (cid, sdict, raw_stream) in &page.contents {
@@ -964,7 +1103,7 @@ fn paint_content_stream(
     base_xform: Transform,
     hidden_oc_keys: &BTreeSet<String>,
     font_cmaps: &BTreeMap<String, FontCMap>,
-    xobjs: &BTreeMap<String, XObjResource>,
+    xobjs: &BTreeMap<String, Rc<XObjResource>>,
     face: Option<&Face<'_>>,
     pixmap: &mut Pixmap,
     depth: usize,
@@ -1447,7 +1586,7 @@ fn paint_content_stream(
                     if let Some(name) = operands[operands.len() - 1].as_name() {
                         if !is_hidden {
                             if let Some(xobj) = xobjs.get(name) {
-                                match xobj {
+                                match xobj.as_ref() {
                                     XObjResource::Form {
                                         fonts,
                                         xobjs: sub_x,
@@ -1467,36 +1606,31 @@ fn paint_content_stream(
                                     XObjResource::Image {
                                         width,
                                         height,
-                                        rgba,
+                                        pixmap: Some(img_pm),
                                     } => {
-                                        if let Some(size) = IntSize::from_wh(*width, *height) {
-                                            if let Some(img_pm) =
-                                                Pixmap::from_vec(rgba.clone(), size)
-                                            {
-                                                let unit_xform = active_xform.pre_concat(
-                                                    Transform::from_row(
-                                                        1.0 / (*width as f32),
-                                                        0.0,
-                                                        0.0,
-                                                        -1.0 / (*height as f32),
-                                                        0.0,
-                                                        1.0,
-                                                    ),
-                                                );
-                                                pixmap.draw_pixmap(
-                                                    0,
-                                                    0,
-                                                    img_pm.as_ref(),
-                                                    &PixmapPaint {
-                                                        quality: FilterQuality::Bilinear,
-                                                        ..Default::default()
-                                                    },
-                                                    unit_xform,
-                                                    None,
-                                                );
-                                            }
-                                        }
+                                        let unit_xform = active_xform.pre_concat(
+                                            Transform::from_row(
+                                                1.0 / (*width as f32),
+                                                0.0,
+                                                0.0,
+                                                -1.0 / (*height as f32),
+                                                0.0,
+                                                1.0,
+                                            ),
+                                        );
+                                        pixmap.draw_pixmap(
+                                            0,
+                                            0,
+                                            img_pm.as_ref(),
+                                            &PixmapPaint {
+                                                quality: FilterQuality::Bilinear,
+                                                ..Default::default()
+                                            },
+                                            unit_xform,
+                                            None,
+                                        );
                                     }
+                                    XObjResource::Image { pixmap: None, .. } => {}
                                 }
                             }
                         }

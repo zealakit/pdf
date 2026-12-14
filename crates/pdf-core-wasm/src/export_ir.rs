@@ -302,35 +302,60 @@ fn normalize_boilerplate_key(s: &str) -> String {
         .collect()
 }
 
-fn xy_cut_styled(mut spans: Vec<StyledSpan>) -> Vec<StyledSpan> {
+const MAX_XY_CUT_DEPTH: usize = 64;
+
+fn sort_styled_by_lines(mut spans: Vec<StyledSpan>) -> Vec<StyledSpan> {
+    spans.sort_by(|a, b| {
+        b.rect_pt
+            .y
+            .total_cmp(&a.rect_pt.y)
+            .then_with(|| a.rect_pt.x.total_cmp(&b.rect_pt.x))
+    });
+    let mut out = Vec::with_capacity(spans.len());
+    let mut line_start = 0usize;
+    while line_start < spans.len() {
+        let anchor_y = spans[line_start].rect_pt.y;
+        let mut anchor_fs = spans[line_start].font_size_pt;
+        let mut line_end = line_start + 1;
+        while line_end < spans.len() {
+            let tol = 0.35 * anchor_fs.max(spans[line_end].font_size_pt);
+            if (anchor_y - spans[line_end].rect_pt.y).abs() <= tol {
+                anchor_fs = anchor_fs.max(spans[line_end].font_size_pt);
+                line_end += 1;
+            } else {
+                break;
+            }
+        }
+        spans[line_start..line_end].sort_by(|a, b| a.rect_pt.x.total_cmp(&b.rect_pt.x));
+        out.extend(spans[line_start..line_end].iter().cloned());
+        line_start = line_end;
+    }
+    out
+}
+
+fn xy_cut_styled(mut spans: Vec<StyledSpan>, depth: usize) -> Vec<StyledSpan> {
     if spans.len() <= 1 {
         return spans;
     }
-    spans.sort_by(|a, b| a.rect_pt.x.total_cmp(&b.rect_pt.x));
-    let mut max_right = spans[0].rect_pt.x + spans[0].rect_pt.width;
-    for i in 1..spans.len() {
-        let gap = spans[i].rect_pt.x - max_right;
-        if gap >= 12.0 {
-            let right_part = spans.split_off(i);
-            let mut left_sorted = xy_cut_styled(spans);
-            let right_sorted = xy_cut_styled(right_part);
-            left_sorted.extend(right_sorted);
-            return left_sorted;
-        }
-        let r = spans[i].rect_pt.x + spans[i].rect_pt.width;
-        if r > max_right {
-            max_right = r;
+    if depth < MAX_XY_CUT_DEPTH {
+        spans.sort_by(|a, b| a.rect_pt.x.total_cmp(&b.rect_pt.x));
+        let mut max_right = spans[0].rect_pt.x + spans[0].rect_pt.width;
+        for i in 1..spans.len() {
+            let gap = spans[i].rect_pt.x - max_right;
+            if gap >= 12.0 {
+                let right_part = spans.split_off(i);
+                let mut left_sorted = xy_cut_styled(spans, depth + 1);
+                let right_sorted = xy_cut_styled(right_part, depth + 1);
+                left_sorted.extend(right_sorted);
+                return left_sorted;
+            }
+            let r = spans[i].rect_pt.x + spans[i].rect_pt.width;
+            if r > max_right {
+                max_right = r;
+            }
         }
     }
-    spans.sort_by(|a, b| {
-        let tol = 0.35 * a.font_size_pt.max(b.font_size_pt);
-        if (a.rect_pt.y - b.rect_pt.y).abs() <= tol {
-            a.rect_pt.x.total_cmp(&b.rect_pt.x)
-        } else {
-            b.rect_pt.y.total_cmp(&a.rect_pt.y)
-        }
-    });
-    spans
+    sort_styled_by_lines(spans)
 }
 
 fn collect_outline_titles(nodes: &[PdfOutlineNode], out: &mut BTreeMap<usize, Vec<String>>) {
@@ -497,7 +522,7 @@ fn extract_image_bytes(
             data,
             xid,
             &ctx.security,
-            true,
+            false,
             &model.limits,
             total_decompressed,
         )
@@ -743,7 +768,7 @@ pub fn build_export_ir(
             _ => (crop_box.width, crop_box.height),
         };
 
-        let ordered = xy_cut_styled(spans);
+        let ordered = xy_cut_styled(spans, 0);
         let top_band = crop_box.y + crop_box.height * 0.90;
         let bot_band = crop_box.y + crop_box.height * 0.10;
 

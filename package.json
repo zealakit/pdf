@@ -1,6 +1,6 @@
 {
   "name": "@zealakit/pdf-monorepo",
-  "version": "1.0.0-beta.3",
+  "version": "1.0.0-beta.4",
   "private": true,
   "description": "High-performance Rust/Wasm PDF core engine, rasterizer, and modular headless UI adapters.",
   "author": "nqhed - Huy Ed. Nguyen",

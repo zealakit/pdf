@@ -13,7 +13,7 @@
   "dependencies": {
     "@zealakit/pdf": "workspace:*",
     "@zealakit/pdf-vanilla": "workspace:*",
-    "@zealakit/ui-engine": "^1.0.0-beta.3"
+    "@zealakit/ui-engine": "^1.0.0-beta.4"
   },
   "devDependencies": {
     "vite": "^7.1.12"

@@ -15,7 +15,7 @@
     "@zealakit/pdf-react": "workspace:*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "@zealakit/ui-engine": "^1.0.0-beta.3"
+    "@zealakit/ui-engine": "^1.0.0-beta.4"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",

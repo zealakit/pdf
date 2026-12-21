@@ -112,14 +112,18 @@ function readDerTlv(
       return null;
     }
     for (let i = 0; i < count; i++) {
-      len = (len << 8) | (bytes[offset + 2 + i] ?? 0);
+      len = len * 256 + (bytes[offset + 2 + i] ?? 0);
     }
     headerLen = 2 + count;
   }
-  const end = offset + headerLen + len;
-  if (end > bytes.length) {
+  if (
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    len > bytes.length - offset - headerLen
+  ) {
     return null;
   }
+  const end = offset + headerLen + len;
   return {
     tag,
     headerLen,
@@ -221,7 +225,7 @@ function parseAsn1Oid(bytes: Uint8Array): string {
   let val = 0;
   for (let i = 1; i < bytes.length; i++) {
     const b = bytes[i] ?? 0;
-    val = (val << 7) | (b & 0x7f);
+    val = val * 128 + (b & 0x7f);
     if ((b & 0x80) === 0) {
       parts.push(val);
       val = 0;

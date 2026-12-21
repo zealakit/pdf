@@ -340,7 +340,7 @@ export const PDF_TOOL_DEFINITIONS: readonly PdfToolDefinition[] = [
       required: ["fileRef", "pages"],
       properties: {
         fileRef: { type: "string", minLength: 1 },
-        pages: { type: "array", minLength: 1, maxItems: 50 },
+        pages: { type: "array", minItems: 1, maxItems: 50 },
         overwriteExisting: { type: "boolean" },
         skipPagesWithExistingText: { type: "boolean" },
       },

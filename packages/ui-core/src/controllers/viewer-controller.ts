@@ -61,6 +61,9 @@ export type PdfViewerController = {
 };
 
 function clampZoom(z: number): number {
+  if (!Number.isFinite(z)) {
+    return 1;
+  }
   return Math.min(4, Math.max(0.25, Math.round(z * 100) / 100));
 }
 
@@ -187,6 +190,7 @@ export function createPdfViewerController(
           status: normalizedCount > 0 ? "ready" : "idle",
           pageCount: normalizedCount,
           currentPage: 0,
+          scrollTop: 0,
           pageHeights: scaled,
           visibleRange: computeVirtualWindow(scaled, 0, s.viewportHeight),
           outline: outline ?? s.outline,
@@ -227,16 +231,21 @@ export function createPdfViewerController(
     goToPage,
     setZoom,
     setScrollViewport(scrollTop, viewportHeight) {
-      store.setState((s) => ({
-        ...s,
-        scrollTop,
-        viewportHeight,
-        visibleRange: computeVirtualWindow(
-          s.pageHeights,
+      store.setState((s) => {
+        if (s.scrollTop === scrollTop && s.viewportHeight === viewportHeight) {
+          return s;
+        }
+        return {
+          ...s,
           scrollTop,
           viewportHeight,
-        ),
-      }));
+          visibleRange: computeVirtualWindow(
+            s.pageHeights,
+            scrollTop,
+            viewportHeight,
+          ),
+        };
+      });
     },
     setSearchResults(query, hits) {
       store.setState((s) => ({

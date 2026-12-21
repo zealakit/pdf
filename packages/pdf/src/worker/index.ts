@@ -314,12 +314,17 @@ export async function dispatchWorkerOp(
 
 export function collectTransferables(value: unknown): ArrayBuffer[] {
   const buffers = new Set<ArrayBuffer>();
+  const seen = new WeakSet<object>();
   const stack: unknown[] = [value];
   while (stack.length > 0) {
     const cur = stack.pop();
     if (cur === null || cur === undefined || typeof cur !== "object") {
       continue;
     }
+    if (seen.has(cur)) {
+      continue;
+    }
+    seen.add(cur);
     if (ArrayBuffer.isView(cur)) {
       if (
         cur.buffer instanceof ArrayBuffer &&

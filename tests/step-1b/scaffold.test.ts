@@ -16,7 +16,7 @@ describe("step-1b pdf scaffold invariants", () => {
     };
     assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
     assert.equal(pkg.private, true);
-    assert.equal(pkg.devDependencies["@zealakit/ui-engine"], "^1.0.0-beta.3");
+    assert.equal(pkg.devDependencies["@zealakit/ui-engine"], "^1.0.0");
 
     const cargo = readFileSync(path.join(root, "Cargo.toml"), "utf8");
     const escaped = pkg.version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

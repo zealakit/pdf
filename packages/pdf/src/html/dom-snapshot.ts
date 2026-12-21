@@ -267,7 +267,10 @@ async function walkNode(
   }
 
   const tagName = node.tagName.toLowerCase();
-  const attrs: Record<string, string> = {};
+  const attrs: Record<string, string> = Object.create(null) as Record<
+    string,
+    string
+  >;
   if (node.attributes) {
     for (let i = 0; i < node.attributes.length; i++) {
       const attr = node.attributes[i];

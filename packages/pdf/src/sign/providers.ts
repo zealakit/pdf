@@ -1,3 +1,8 @@
+import {
+  assertResolvedHostSafe,
+  fetchSafeBytes,
+  isBlockedPrivateHost,
+} from "../net-safety.js";
 import { PdfError } from "../types.js";
 import {
   ensureEcdsaDerSignature,
@@ -47,37 +52,6 @@ export type ResolveAiaChainOptions = {
 const GCP_KMS_RESOURCE_RE =
   /^projects\/[A-Za-z0-9._-]+\/locations\/[A-Za-z0-9._-]+\/keyRings\/[A-Za-z0-9._-]+\/cryptoKeys\/[A-Za-z0-9._-]+\/cryptoKeyVersions\/[A-Za-z0-9._-]+$/;
 
-function isBlockedPrivateHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (
-    lower === "localhost" ||
-    lower.endsWith(".localhost") ||
-    lower === "::1" ||
-    lower === "0.0.0.0" ||
-    lower.startsWith("fc") ||
-    lower.startsWith("fd") ||
-    lower.startsWith("fe80:")
-  ) {
-    return true;
-  }
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower);
-  if (ipv4 !== null) {
-    const a = Number(ipv4[1]);
-    const b = Number(ipv4[2]);
-    if (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function readDerTagLen(
   bytes: Uint8Array,
   offset: number,
@@ -103,7 +77,10 @@ function readDerTagLen(
   }
   let len = 0;
   for (let i = 0; i < numBytes; i++) {
-    len = (len << 8) | (bytes[offset + 2 + i] ?? 0);
+    len = len * 256 + (bytes[offset + 2 + i] ?? 0);
+  }
+  if (!Number.isSafeInteger(len) || len < 0) {
+    return null;
   }
   return { tag, len, headerLen: 2 + numBytes };
 }
@@ -769,30 +746,120 @@ export async function resolveAiaCertificateChain(
       break;
     }
     seenUrls.add(nextUrl);
-    const resp = await fetchImpl(
-      nextUrl,
-      options?.signal !== undefined ? { signal: options.signal } : undefined,
-    );
-    if (!resp.ok) {
-      throw new PdfError(
-        "PDF4016_CERT_CHAIN_INVALID",
-        "runtime",
-        `Failed to fetch AIA issuer certificate from ${nextUrl}: HTTP ${resp.status}`,
-        true,
-        { url: nextUrl, status: resp.status },
-      );
+    let issuerBytes: Uint8Array;
+    if (options?.fetchFn === undefined) {
+      try {
+        issuerBytes = await fetchSafeBytes(nextUrl, {
+          maxBytes: maxCertBytes,
+          signal: options?.signal,
+        });
+      } catch (err) {
+        throw new PdfError(
+          "PDF4016_CERT_CHAIN_INVALID",
+          "runtime",
+          `Failed to fetch AIA issuer certificate from ${nextUrl}: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+          { url: nextUrl },
+        );
+      }
+    } else {
+      let currentUrl = nextUrl;
+      let fetched: Uint8Array | null = null;
+      for (let hop = 0; hop <= 5; hop++) {
+        const parsed = new URL(currentUrl);
+        if (
+          (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+          isBlockedPrivateHost(parsed.hostname)
+        ) {
+          throw new PdfError(
+            "PDF4016_CERT_CHAIN_INVALID",
+            "runtime",
+            `Blocked AIA issuer URL: ${currentUrl}`,
+            true,
+            { url: currentUrl },
+          );
+        }
+        await assertResolvedHostSafe(parsed.hostname);
+        const resp = await fetchImpl(currentUrl, {
+          redirect: "manual",
+          ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+        });
+        if (resp.status >= 300 && resp.status < 400) {
+          await resp.body?.cancel().catch(() => undefined);
+          const loc = resp.headers?.get("location");
+          if (!loc || hop === 5) {
+            throw new PdfError(
+              "PDF4016_CERT_CHAIN_INVALID",
+              "runtime",
+              `Failed to fetch AIA issuer certificate from ${currentUrl}: redirect error`,
+              true,
+              { url: currentUrl, status: resp.status },
+            );
+          }
+          currentUrl = new URL(loc, parsed.href).href;
+          continue;
+        }
+        if (!resp.ok) {
+          throw new PdfError(
+            "PDF4016_CERT_CHAIN_INVALID",
+            "runtime",
+            `Failed to fetch AIA issuer certificate from ${currentUrl}: HTTP ${resp.status}`,
+            true,
+            { url: currentUrl, status: resp.status },
+          );
+        }
+        const contentLen = Number(resp.headers?.get("content-length") ?? 0);
+        if (Number.isFinite(contentLen) && contentLen > maxCertBytes) {
+          await resp.body?.cancel().catch(() => undefined);
+          throw new PdfError(
+            "PDF4016_CERT_CHAIN_INVALID",
+            "runtime",
+            `AIA issuer certificate exceeds maxCertBytes (${maxCertBytes}).`,
+            true,
+            { url: currentUrl, contentLength: contentLen },
+          );
+        }
+        if (resp.body && typeof resp.body.getReader === "function") {
+          const reader = resp.body.getReader();
+          const chunks: Uint8Array[] = [];
+          let total = 0;
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              total += value.byteLength;
+              if (total > maxCertBytes) {
+                await reader.cancel().catch(() => undefined);
+                throw new PdfError(
+                  "PDF4016_CERT_CHAIN_INVALID",
+                  "runtime",
+                  `AIA issuer certificate exceeds maxCertBytes (${maxCertBytes}).`,
+                  true,
+                  { url: currentUrl },
+                );
+              }
+              chunks.push(value);
+            }
+          } finally {
+            reader.releaseLock();
+          }
+          const out = new Uint8Array(total);
+          let off = 0;
+          for (const c of chunks) {
+            out.set(c, off);
+            off += c.byteLength;
+          }
+          fetched = out;
+        } else {
+          fetched = new Uint8Array(await resp.arrayBuffer());
+        }
+        break;
+      }
+      if (fetched === null) {
+        break;
+      }
+      issuerBytes = fetched;
     }
-    const contentLen = Number(resp.headers?.get("content-length") ?? 0);
-    if (Number.isFinite(contentLen) && contentLen > maxCertBytes) {
-      throw new PdfError(
-        "PDF4016_CERT_CHAIN_INVALID",
-        "runtime",
-        `AIA issuer certificate exceeds maxCertBytes (${maxCertBytes}).`,
-        true,
-        { url: nextUrl, contentLength: contentLen },
-      );
-    }
-    const issuerBytes = new Uint8Array(await resp.arrayBuffer());
     if (
       issuerBytes.byteLength === 0 ||
       issuerBytes.byteLength > maxCertBytes ||

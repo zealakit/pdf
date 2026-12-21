@@ -1133,7 +1133,9 @@ fn paint_content_stream(
             let active_xform = base_xform.pre_concat(gs.ctm);
             match op.as_str() {
                 "q" => {
-                    gstack.push(gs.clone());
+                    if gstack.len() < 64 {
+                        gstack.push(gs.clone());
+                    }
                     operands.clear();
                     continue;
                 }
@@ -1164,12 +1166,16 @@ fn paint_content_stream(
                         (PdfObject::Name(tag), PdfObject::Name(key))
                             if tag == "OC" && hidden_oc_keys.contains(key)
                     );
-                    oc_hidden_stack.push(hidden);
+                    if oc_hidden_stack.len() < 128 {
+                        oc_hidden_stack.push(hidden);
+                    }
                     operands.clear();
                     continue;
                 }
                 "BMC" => {
-                    oc_hidden_stack.push(false);
+                    if oc_hidden_stack.len() < 128 {
+                        oc_hidden_stack.push(false);
+                    }
                     operands.clear();
                     continue;
                 }

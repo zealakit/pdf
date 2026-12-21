@@ -430,52 +430,81 @@ pub fn diff_pdfs(
             }
         }
     } else {
-        let b_shingles: Vec<BTreeSet<String>> = base_pages.iter().map(|t| shingles(t)).collect();
-        let r_shingles: Vec<BTreeSet<String>> = rev_pages.iter().map(|t| shingles(t)).collect();
-        let bn = b_shingles.len();
-        let rn = r_shingles.len();
+        let bn = base_pages.len();
+        let rn = rev_pages.len();
+        let use_dp = bn.saturating_mul(rn) <= 250_000;
+        let b_shingles: Vec<BTreeSet<String>> = if use_dp {
+            base_pages.iter().map(|t| shingles(t)).collect()
+        } else {
+            Vec::new()
+        };
+        let r_shingles: Vec<BTreeSet<String>> = if use_dp {
+            rev_pages.iter().map(|t| shingles(t)).collect()
+        } else {
+            Vec::new()
+        };
 
         // DP global sequence alignment maximizing shingle similarity across pages
-        let mut score = vec![vec![f64::NEG_INFINITY; rn + 1]; bn + 1];
-        let mut choice = vec![vec![0u8; rn + 1]; bn + 1]; // 1: pair, 2: del base, 3: ins rev
-        score[bn][rn] = 0.0;
-        for i in (0..bn).rev() {
-            score[i][rn] = score[i + 1][rn] - 0.1;
-            choice[i][rn] = 2;
-        }
-        for j in (0..rn).rev() {
-            score[bn][j] = score[bn][j + 1] - 0.1;
-            choice[bn][j] = 3;
-        }
-        for i in (0..bn).rev() {
+        let choice = if use_dp {
+            let mut score = vec![vec![f64::NEG_INFINITY; rn + 1]; bn + 1];
+            let mut ch = vec![vec![0u8; rn + 1]; bn + 1]; // 1: pair, 2: del base, 3: ins rev
+            score[bn][rn] = 0.0;
+            for i in (0..bn).rev() {
+                score[i][rn] = score[i + 1][rn] - 0.1;
+                ch[i][rn] = 2;
+            }
             for j in (0..rn).rev() {
-                let sim = jaccard_similarity(&b_shingles[i], &r_shingles[j]);
-                let pair_sc = if sim >= 0.25 {
-                    score[i + 1][j + 1] + sim + 0.05
-                } else {
-                    f64::NEG_INFINITY
-                };
-                let del_sc = score[i + 1][j] - 0.1;
-                let ins_sc = score[i][j + 1] - 0.1;
-                if pair_sc >= del_sc && pair_sc >= ins_sc {
-                    score[i][j] = pair_sc;
-                    choice[i][j] = 1;
-                } else if del_sc >= ins_sc {
-                    score[i][j] = del_sc;
-                    choice[i][j] = 2;
-                } else {
-                    score[i][j] = ins_sc;
-                    choice[i][j] = 3;
+                score[bn][j] = score[bn][j + 1] - 0.1;
+                ch[bn][j] = 3;
+            }
+            for i in (0..bn).rev() {
+                for j in (0..rn).rev() {
+                    let sim = jaccard_similarity(&b_shingles[i], &r_shingles[j]);
+                    let pair_sc = if sim >= 0.25 {
+                        score[i + 1][j + 1] + sim + 0.05
+                    } else {
+                        f64::NEG_INFINITY
+                    };
+                    let del_sc = score[i + 1][j] - 0.1;
+                    let ins_sc = score[i][j + 1] - 0.1;
+                    if pair_sc >= del_sc && pair_sc >= ins_sc {
+                        score[i][j] = pair_sc;
+                        ch[i][j] = 1;
+                    } else if del_sc >= ins_sc {
+                        score[i][j] = del_sc;
+                        ch[i][j] = 2;
+                    } else {
+                        score[i][j] = ins_sc;
+                        ch[i][j] = 3;
+                    }
                 }
             }
-        }
+            ch
+        } else {
+            Vec::new()
+        };
 
         let mut i = 0;
         let mut j = 0;
         while i < bn || j < rn {
-            match choice[i][j] {
+            let step = if !use_dp {
+                if i < bn && j < rn {
+                    1
+                } else if i < bn {
+                    2
+                } else {
+                    3
+                }
+            } else {
+                choice[i][j]
+            };
+            match step {
                 1 => {
-                    let sim = jaccard_similarity(&b_shingles[i], &r_shingles[j]);
+                    let sim = if use_dp {
+                        jaccard_similarity(&b_shingles[i], &r_shingles[j])
+                    } else {
+                        0.0
+                    };
                     let rem = max_changes.saturating_sub(changes.len());
                     let (mut ch, tr) =
                         diff_token_slices(i, j, &base_pages[i], &rev_pages[j], detect_num, rem);

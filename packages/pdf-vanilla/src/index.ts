@@ -57,21 +57,25 @@ export function createPdfViewer(
   const unbindViewport =
     viewportEl !== null ? attachPdfViewport(viewportEl, controller) : null;
 
+  let lastPage = -1;
   const sync = () => {
     const st = controller.store.getSnapshot();
     root.setAttribute("data-state", st.status);
     root.setAttribute("data-current-page", String(st.currentPage));
     root.setAttribute("data-page-count", String(st.pageCount));
     root.setAttribute("data-zoom", String(st.zoom));
-    const pageEls = root.querySelectorAll<HTMLElement>(
-      '[data-slot="pdf-page"][data-page-index]',
-    );
-    for (const pageEl of pageEls) {
-      const idx = Number(pageEl.getAttribute("data-page-index"));
-      pageEl.setAttribute(
-        "data-active",
-        idx === st.currentPage ? "true" : "false",
+    if (st.currentPage !== lastPage) {
+      lastPage = st.currentPage;
+      const pageEls = root.querySelectorAll<HTMLElement>(
+        '[data-slot="pdf-page"][data-page-index]',
       );
+      for (const pageEl of pageEls) {
+        const idx = Number(pageEl.getAttribute("data-page-index"));
+        pageEl.setAttribute(
+          "data-active",
+          idx === st.currentPage ? "true" : "false",
+        );
+      }
     }
   };
   sync();

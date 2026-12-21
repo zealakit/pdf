@@ -194,12 +194,14 @@ fn hex_encode(bytes: &[u8]) -> String {
 
 fn hex_decode(raw: &str) -> Result<Vec<u8>, PdfWasmError> {
     let clean: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    if !clean.len().is_multiple_of(2) {
-        return Err(PdfWasmError::signature_invalid("cms", "Odd hex length"));
+    if !clean.is_ascii() || !clean.len().is_multiple_of(2) {
+        return Err(PdfWasmError::signature_invalid("cms", "Invalid hex encoding"));
     }
     let mut out = Vec::with_capacity(clean.len() / 2);
-    for i in (0..clean.len()).step_by(2) {
-        let byte = u8::from_str_radix(&clean[i..i + 2], 16)
+    for chunk in clean.as_bytes().chunks_exact(2) {
+        let pair = core::str::from_utf8(chunk)
+            .map_err(|_| PdfWasmError::signature_invalid("cms", "Invalid hex byte"))?;
+        let byte = u8::from_str_radix(pair, 16)
             .map_err(|_| PdfWasmError::signature_invalid("cms", "Invalid hex byte"))?;
         out.push(byte);
     }
@@ -966,7 +968,9 @@ pub fn extract_signatures_for_verify(
                                                     signer_info = Some(matched.clone());
                                                 }
                                             }
-                                        } else if sid_node.tag == 0xA0 || sid_node.tag == 0x80 {
+                                        } else if (sid_node.tag == 0xA0 || sid_node.tag == 0x80)
+                                            && !sid_node.content.is_empty()
+                                        {
                                             for (raw_cert, parsed) in &parsed_certs {
                                                 if raw_cert
                                                     .windows(sid_node.content.len())
@@ -1004,8 +1008,14 @@ pub fn extract_signatures_for_verify(
                                                 let oid = format_oid_bytes(af[0].content);
                                                 if oid == "1.2.840.113549.1.9.4" {
                                                     if let Some(md_oct) = der_children(af[1].content).first() {
-                                                        if br[1] <= total_len
-                                                            && br[2].saturating_add(br[3]) <= total_len
+                                                        if br[0] == 0
+                                                            && br[1] <= br[2]
+                                                            && br[0]
+                                                                .checked_add(br[1])
+                                                                .is_some_and(|e| e <= total_len)
+                                                            && br[2]
+                                                                .checked_add(br[3])
+                                                                .is_some_and(|e| e <= total_len)
                                                         {
                                                             let calc = hash_bytes(
                                                                 &hash_alg,

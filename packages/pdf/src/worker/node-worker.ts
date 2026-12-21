@@ -1,5 +1,10 @@
-import { PdfError } from "../types.js";
-import { collectTransferables, dispatchWorkerOp } from "./index.js";
+import {
+  collectTransferables,
+  dispatchWorkerOp,
+  serializeWorkerError,
+} from "./index.js";
+
+export { collectTransferables, dispatchWorkerOp, serializeWorkerError };
 
 type NodeMsg = {
   readonly id: number;
@@ -23,7 +28,13 @@ void (async () => {
     return;
   }
   parentPort.on("message", async (msg: NodeMsg) => {
+    if (msg === null || typeof msg !== "object") {
+      return;
+    }
     const { id, op, payload } = msg;
+    if (typeof id !== "number" || typeof op !== "string") {
+      return;
+    }
     try {
       const result = await dispatchWorkerOp(op, payload);
       const transfer = collectTransferables(result);
@@ -33,30 +44,11 @@ void (async () => {
         parentPort.postMessage({ id, ok: true, result });
       }
     } catch (err) {
-      if (err instanceof PdfError) {
-        parentPort.postMessage({
-          id,
-          ok: false,
-          error: {
-            code: err.code,
-            domain: err.domain,
-            message: err.message,
-            recoverable: err.recoverable,
-            details: err.details,
-          },
-        });
-      } else {
-        parentPort.postMessage({
-          id,
-          ok: false,
-          error: {
-            code: "PDF1004_WASM_TRAP",
-            domain: "runtime",
-            message: err instanceof Error ? err.message : String(err),
-            recoverable: false,
-          },
-        });
-      }
+      parentPort.postMessage({
+        id,
+        ok: false,
+        error: serializeWorkerError(err),
+      });
     }
   });
 })();

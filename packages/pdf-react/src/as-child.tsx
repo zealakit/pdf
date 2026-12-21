@@ -54,6 +54,23 @@ export function Slot({
         }
       },
     };
+    if (baseProps["data-slot"] !== undefined) {
+      mergedProps["data-slot"] = baseProps["data-slot"];
+    }
+    for (const key of Object.keys(baseProps)) {
+      if (
+        /^on[A-Z]/.test(key) &&
+        typeof baseProps[key] === "function" &&
+        typeof childProps[key] === "function"
+      ) {
+        const baseFn = baseProps[key] as (...args: unknown[]) => unknown;
+        const childFn = childProps[key] as (...args: unknown[]) => unknown;
+        mergedProps[key] = (...args: unknown[]) => {
+          childFn(...args);
+          baseFn(...args);
+        };
+      }
+    }
     return cloneElement(child, mergedProps);
   }
   const Tag = defaultTag;

@@ -286,7 +286,9 @@ async function resolveLatexAssets(
     readonly target: string;
   }[];
 }> {
-  const resolvedImages: Record<string, Uint8Array> = {};
+  const resolvedImages: Record<string, Uint8Array> = Object.create(
+    null,
+  ) as Record<string, Uint8Array>;
   const assetWarnings: {
     readonly code: string;
     readonly message: string;
@@ -296,14 +298,18 @@ async function resolveLatexAssets(
 
   if (options?.assets !== undefined) {
     for (const [k, bytes] of Object.entries(options.assets)) {
+      const key = k.trim();
+      if (key === "__proto__" || key === "constructor" || key === "prototype") {
+        continue;
+      }
       if (bytes.byteLength > 0 && bytes.byteLength <= MAX_LATEX_ASSET_BYTES) {
-        resolvedImages[k.trim()] = bytes;
+        resolvedImages[key] = bytes;
       }
     }
   }
 
   for (const target of extractIncludeGraphicsTargets(latex)) {
-    if (resolvedImages[target] !== undefined) {
+    if (Object.hasOwn(resolvedImages, target)) {
       continue;
     }
     const kind = classifyAssetTarget(target);

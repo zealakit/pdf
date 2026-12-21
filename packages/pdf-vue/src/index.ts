@@ -116,13 +116,16 @@ export const PdfRoot = defineComponent({
         {
           ...attrs,
           ref: (el: unknown) => {
-            rootEl.value = el instanceof HTMLElement ? el : null;
+            const next = el instanceof HTMLElement ? el : null;
+            if (rootEl.value !== next) {
+              rootEl.value = next;
+            }
           },
           "data-slot": "pdf-root",
           "data-state": snap.value.status,
           "data-current-page": String(snap.value.currentPage),
           "data-page-count": String(snap.value.pageCount),
-          tabindex: 0,
+          tabindex: attrs["tabindex"] ?? 0,
           role: (attrs["role"] as string | undefined) ?? "region",
         },
         slots.default,

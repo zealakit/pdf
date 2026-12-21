@@ -231,13 +231,23 @@ async function getOrCreateWorkerAtSlot(
           },
         };
         w.onmessage = (ev: MessageEvent) => {
+          if (ev.data === null || typeof ev.data !== "object") {
+            return;
+          }
           handleWorkerMessage(
             ev.data as Parameters<typeof handleWorkerMessage>[0],
           );
         };
         w.onerror = (ev: ErrorEvent) => {
           activeWorkers.delete(pooled);
-          workerSlotPromises.delete(slot);
+          if (workerSlotPromises.get(slot) === promise) {
+            workerSlotPromises.delete(slot);
+          }
+          try {
+            w.terminate();
+          } catch {
+            // Ignore worker termination failures
+          }
           simulateWorkerTrapForWorker(slot);
           rejectAllInflight(
             new PdfError(
@@ -355,13 +365,18 @@ async function getOrCreateWorkerAtSlot(
           },
         };
         w.on("message", (data: unknown) => {
+          if (data === null || typeof data !== "object") {
+            return;
+          }
           handleWorkerMessage(
             data as Parameters<typeof handleWorkerMessage>[0],
           );
         });
         const onCrash = (reason: string): void => {
           activeWorkers.delete(pooled);
-          workerSlotPromises.delete(slot);
+          if (workerSlotPromises.get(slot) === promise) {
+            workerSlotPromises.delete(slot);
+          }
           if (!terminating) {
             simulateWorkerTrapForWorker(slot);
             rejectAllInflight(
@@ -453,7 +468,12 @@ async function pickWorkerForOp(
   const maxWorkers = Math.max(1, runtimeConfig.maxWorkers ?? 2);
   let bestSlot = 0;
   if (workerSlotPromises.size < maxWorkers) {
-    bestSlot = workerSlotPromises.size;
+    for (let s = 0; s < maxWorkers; s++) {
+      if (!workerSlotPromises.has(s)) {
+        bestSlot = s;
+        break;
+      }
+    }
   } else {
     let bestInflight = Infinity;
     for (const w of activeWorkers) {
@@ -552,6 +572,7 @@ export async function disposePdfWorkers(): Promise<void> {
   clearIdleTimer();
   while (queue.length > 0) {
     const job = queue.shift();
+    job?.cleanupAbort?.();
     job?.reject(
       new PdfError("PDF1005_ABORTED", "runtime", "PDF workers disposed.", true),
     );
@@ -567,6 +588,8 @@ export async function disposePdfWorkers(): Promise<void> {
   activeWorkers.clear();
   handleWorkerMap.clear();
   handleBytesMap.clear();
+  disposedHandles.clear();
+  trappedHandles.clear();
 }
 
 export function scheduleLaneTask<T>(

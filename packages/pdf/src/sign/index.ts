@@ -263,7 +263,9 @@ export function unwrapRfc3161TimeStampToken(derBytes: Uint8Array): Uint8Array {
   }
   const statusInt = readDerNode(first.content, 0);
   const statusVal =
-    statusInt?.tag === 0x02 ? (statusInt.content[0] ?? 255) : 255;
+    statusInt?.tag === 0x02 && statusInt.content.length === 1
+      ? (statusInt.content[0] ?? 255)
+      : 255;
   if (statusVal !== 0 && statusVal !== 1) {
     throw new PdfError(
       "PDF4014_TIMESTAMP_FAILED",
@@ -899,7 +901,7 @@ export async function verifyPdfSignatures(
             refMs !== undefined && Number.isFinite(refMs) ? refMs : undefined,
         });
         trustStatus = chainOutcome.trustStatus;
-        if (chainOutcome.revoked) {
+        if (chainOutcome.revoked || chainOutcome.trustStatus === "untrusted") {
           valid = false;
         }
         if (chainOutcome.reason !== null) {

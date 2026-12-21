@@ -29,7 +29,8 @@
     children,
   }: Props = $props();
   let rootEl = $state<HTMLElement | null>(null);
-  const rootId = `pdf-root-${Math.random().toString(36).slice(2, 10)}`;
+  const uid = $props.id();
+  const rootId = `pdf-root-${uid}`;
   const controller =
     externalController ??
     createPdfViewerController({

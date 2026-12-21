@@ -1,5 +1,10 @@
-import { PdfError } from "../types.js";
-import { collectTransferables, dispatchWorkerOp } from "./index.js";
+import {
+  collectTransferables,
+  dispatchWorkerOp,
+  serializeWorkerError,
+} from "./index.js";
+
+export { collectTransferables, dispatchWorkerOp, serializeWorkerError };
 
 type WorkerMsg = {
   readonly id: number;
@@ -13,10 +18,26 @@ type WorkerScope = {
 };
 
 const scope = globalThis as unknown as WorkerScope;
+const isWorkerGlobal =
+  typeof (globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope ===
+    "function" &&
+  globalThis instanceof
+    (
+      globalThis as unknown as {
+        WorkerGlobalScope: new (...args: unknown[]) => object;
+      }
+    ).WorkerGlobalScope;
 
-if (typeof scope.postMessage === "function") {
+if (isWorkerGlobal && typeof scope.postMessage === "function") {
   scope.onmessage = async (ev: MessageEvent<WorkerMsg>): Promise<void> => {
-    const { id, op, payload } = ev.data;
+    const data = ev?.data;
+    if (data === null || typeof data !== "object") {
+      return;
+    }
+    const { id, op, payload } = data;
+    if (typeof id !== "number" || typeof op !== "string") {
+      return;
+    }
     try {
       const result = await dispatchWorkerOp(op, payload);
       const transfer = collectTransferables(result);
@@ -26,30 +47,11 @@ if (typeof scope.postMessage === "function") {
         scope.postMessage?.({ id, ok: true, result });
       }
     } catch (err) {
-      if (err instanceof PdfError) {
-        scope.postMessage?.({
-          id,
-          ok: false,
-          error: {
-            code: err.code,
-            domain: err.domain,
-            message: err.message,
-            recoverable: err.recoverable,
-            details: err.details,
-          },
-        });
-      } else {
-        scope.postMessage?.({
-          id,
-          ok: false,
-          error: {
-            code: "PDF1004_WASM_TRAP",
-            domain: "runtime",
-            message: err instanceof Error ? err.message : String(err),
-            recoverable: false,
-          },
-        });
-      }
+      scope.postMessage?.({
+        id,
+        ok: false,
+        error: serializeWorkerError(err),
+      });
     }
   };
 }

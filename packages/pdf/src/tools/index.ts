@@ -1484,7 +1484,7 @@ export function createPdfToolExecutor(
               },
             };
           } finally {
-            doc.dispose();
+            await doc.dispose();
           }
         }
         default:

@@ -112,7 +112,7 @@ fn redaction_canary_gate_zero_occurrences_everywhere() {
             ),
             (
                 9,
-                format!("<< /Type /Outlines /First 11 0 R /Last 11 0 R /Count 1 >>").into_bytes(),
+                "<< /Type /Outlines /First 11 0 R /Last 11 0 R /Count 1 >>".to_string().into_bytes(),
             ),
             (
                 10,

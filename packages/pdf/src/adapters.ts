@@ -69,7 +69,12 @@ function defaultCellFormat<TRow>(
   row: TRow,
   col: PdfTableColumnSpec,
 ): string | PdfTableCellSpec {
-  if (row !== null && typeof row === "object" && col.key !== undefined) {
+  if (
+    row !== null &&
+    typeof row === "object" &&
+    col.key !== undefined &&
+    Object.hasOwn(row, col.key)
+  ) {
     const val = (row as Record<string, unknown>)[col.key];
     return val === null || val === undefined ? "" : String(val);
   }

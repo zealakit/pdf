@@ -1,14 +1,15 @@
+use std::collections::BTreeSet;
 use crate::error::PdfWasmError;
 
 pub struct ObjGraphGuard {
-    visited: Vec<(u32, u16)>,
+    visited: BTreeSet<(u32, u16)>,
     max_depth: usize,
 }
 
 impl ObjGraphGuard {
     pub fn new(max_depth: usize) -> Self {
         Self {
-            visited: Vec::new(),
+            visited: BTreeSet::new(),
             max_depth,
         }
     }
@@ -18,10 +19,9 @@ impl ObjGraphGuard {
             return Err(PdfWasmError::circular_reference(obj_num, gen_num));
         }
         let key = (obj_num, gen_num);
-        if self.visited.contains(&key) {
+        if !self.visited.insert(key) {
             return Err(PdfWasmError::circular_reference(obj_num, gen_num));
         }
-        self.visited.push(key);
         Ok(())
     }
 }
